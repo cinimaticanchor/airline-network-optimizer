@@ -1,0 +1,122 @@
+# Airspace an Air India flight cannot route through (anos.performance.airspace).
+#
+# Each entry is a polygon of [lat, lon] vertices. Routes are the shortest path that
+# stays outside every ACTIVE polygon. Polygons are deliberately coarse outlines of
+# the relevant flight information regions, good to a few tens of kilometres -- enough
+# to get a detour's length right to within a few minutes of flying, which is the
+# precision the rest of the model works at. They are not navigation data.
+#
+# `active` is the default state. Any set can be chosen per run:
+#   anos solve --closures PAK,UKR,TIBET        (the default set)
+#   anos solve --closures UKR,TIBET            (Pakistan reopened)
+#   anos solve --closures PAK,UKR,TIBET,IRN    (Iran closed as well)
+
+closures:
+  PAK:
+    name: Pakistan (Karachi and Lahore FIRs)
+    active: true
+    # Closed to Indian-registered aircraft since 24 April 2025 and extended in
+    # roughly monthly NOTAMs since; still in force at the last check (2026-10,
+    # extended to at least 24 September 2026). Air India has publicly put the cost
+    # at about USD 600M a year. The southern edge is the oceanic FIR boundary, not
+    # the coastline -- Delhi-Europe flights route out over Gujarat and the Arabian
+    # Sea to get around it.
+    polygon:
+      - [23.4, 68.2]
+      - [24.3, 68.8]
+      - [24.4, 71.0]
+      - [25.8, 70.3]
+      - [27.8, 69.6]
+      - [28.0, 71.9]
+      - [29.9, 73.3]
+      - [31.2, 74.6]
+      - [32.5, 75.3]
+      - [33.0, 74.3]
+      - [34.8, 74.0]
+      - [35.5, 77.0]
+      - [36.9, 75.9]
+      - [37.0, 74.5]
+      - [36.8, 72.0]
+      - [35.9, 71.2]
+      - [34.0, 71.0]
+      - [33.0, 69.6]
+      - [31.8, 68.6]
+      - [31.3, 66.6]
+      - [29.8, 66.2]
+      - [29.4, 64.2]
+      - [29.8, 60.9]
+      - [27.2, 62.8]
+      - [25.2, 61.6]
+      - [23.4, 61.6]
+
+  TIBET:
+    name: Tibetan plateau and western Xinjiang
+    active: true
+    # Not a political closure: there is no airway structure a flight from India can
+    # use across the plateau (terrain-driven oxygen and drift-down escape limits,
+    # restricted airspace). Flights from Delhi to Japan, Korea and northern China
+    # route south of the Himalaya via Bangladesh/Myanmar and enter China near
+    # Kunming, well off the great circle -- Delhi-Tokyo is flown roughly 12% long.
+    # The southern edge therefore follows the India/Nepal/Bhutan-China border and
+    # then the Myanmar-China border down to the Kunming gateway. Overlaps PAK in the
+    # Karakoram so no gap exists between the two.
+    polygon:
+      - [34.6, 76.4]
+      - [31.0, 79.3]
+      - [29.0, 82.5]
+      - [27.9, 87.0]
+      - [27.6, 92.0]
+      - [27.8, 96.5]
+      - [25.0, 97.8]
+      - [26.2, 102.2]
+      - [30.0, 103.0]
+      - [36.0, 102.0]
+      - [40.0, 97.0]
+      - [40.5, 80.0]
+      - [39.0, 73.5]
+      - [36.5, 73.5]
+
+  UKR:
+    name: Ukraine
+    active: true
+    # Closed to civil traffic since February 2022.
+    polygon:
+      - [52.3, 23.5]
+      - [52.3, 34.0]
+      - [50.0, 40.2]
+      - [47.0, 40.0]
+      - [45.0, 36.6]
+      - [44.3, 33.5]
+      - [45.3, 29.6]
+      - [48.0, 22.2]
+      - [51.5, 23.6]
+
+  IRN:
+    name: Iran (Tehran FIR)
+    active: false
+    # Scenario only. Closed for periods during the June 2025 conflict. With Pakistan
+    # also closed this forces Delhi-Europe traffic south across the Arabian
+    # peninsula. Overlaps PAK along their shared border.
+    polygon:
+      - [39.8, 44.0]
+      - [38.3, 48.9]
+      - [37.3, 54.0]
+      - [37.5, 59.5]
+      - [35.5, 61.3]
+      - [31.0, 61.9]
+      - [28.5, 63.2]
+      - [25.0, 62.0]
+      - [25.3, 58.0]
+      - [26.6, 56.2]
+      - [26.3, 53.5]
+      - [29.0, 50.3]
+      - [30.3, 48.4]
+      - [33.5, 45.6]
+      - [36.0, 45.4]
+      - [39.0, 44.2]
+
+# Detour nodes sit this far outside a polygon's vertices, so a route rounds a corner
+# rather than grazing the boundary.
+vertex_buffer_deg: 0.35
+# Spacing of the points checked along a candidate leg for incursion.
+sample_km: 40

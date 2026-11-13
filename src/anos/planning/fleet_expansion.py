@@ -287,6 +287,10 @@ def evaluate_candidate(
     WITH side (`base_fleet_config` plus this candidate's order) is solved here.
     `solve_kwargs` must match whatever produced `baseline_ladder`, or the two sides
     of the comparison rest on different assumptions.
+
+    The candidate's full ownership cost is subtracted from the contribution gain, so
+    both ladders must be solved with `fixed_ownership=True` (as `recommend_expansion`
+    does) -- otherwise ownership is counted twice and good orders are rejected.
     """
     a = assumptions or load_expansion_assumptions()
     par = params or load_params()
@@ -388,6 +392,11 @@ def recommend_expansion(
     par = _tighten_for_financial_precision(params or load_params(), a)
     base_markets = markets if markets is not None else load_markets()
     growth_assumptions = growth or load_growth_assumptions()
+    # `evaluate_candidate` charges a candidate order its full ownership cost. That is
+    # only right if the contribution it is subtracted from does not already carry
+    # ownership -- under the allocated treatment every hour the new aircraft flew had
+    # its lease deducted once in the route cost and then again here.
+    solve_kwargs = {"fixed_ownership": True, **(solve_kwargs or {})}
 
     rolling_config = copy.deepcopy(fleet_config if fleet_config is not None else load_fleet_config())
     ladder = run_ladder(

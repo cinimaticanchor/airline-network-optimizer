@@ -23,10 +23,17 @@ from anos.optimize.fleet_assignment import solve_network
 TARGET = date(2027, 3, 1)
 CURRENT = date(2026, 8, 3)  # the date every "current network" claim in this session used
 
+# A network small enough to solve in seconds that still has a trunk, feeders into a
+# hub, a market with no nonstop, an interline market and a thin route.
+SMALL_NETWORK = (
+    "DEL-BOM", "DEL-BLR", "DEL-MAA", "BOM-MAA", "BOM-BLR", "BLR-MAA",
+    "DEL-LHR", "BOM-LHR", "MAA-LHR", "DEL-CPH", "DEL-DXB", "DEL-IXM",
+)
+
 
 @pytest.fixture(scope="module")
-def baseline():
-    return solve_network(TARGET)
+def baseline(solved):
+    return solved(TARGET)
 
 
 # -- non-regression: every extension defaults to inert -----------------------
@@ -91,9 +98,9 @@ def test_repeated_identical_solves_vary_only_within_the_solver_gap():
 # -- new capability: tied to concrete findings from this repo ----------------
 
 
-def test_connections_can_serve_a_previously_unserved_market():
+def test_connections_can_serve_a_previously_unserved_market(solved):
     """MAA-LHR: no nonstop, but DEL-MAA and DEL-LHR are both already flown."""
-    plan = solve_network(CURRENT, enable_connections=True, hubs=["DEL", "BOM"])
+    plan = solved(CURRENT, enable_connections=True, hubs=["DEL", "BOM"])
     assert "MAA-LHR" in plan.connections_used
 
 
@@ -130,31 +137,39 @@ def test_connections_never_exceed_feeder_or_trunk_spare_seats():
         assert leg.pax_carried + connecting_pax <= leg.seats_offered + 1e-6
 
 
-def test_star_hub_can_serve_markets_del_bom_banking_cannot():
-    """The star-model claim: a secondary hub reaches connections the primary hubs
-    structurally cannot (no DEL/BOM feeder exists for these South Indian markets)."""
-    del_bom = solve_network(CURRENT, enable_connections=True, hubs=["DEL", "BOM"])
+def test_a_secondary_hub_adds_itineraries_and_cannot_lose_money(solved):
+    """The star-model claim, as the data actually bears it out. No market in
+    markets.csv is connectable *only* through Bengaluru -- every one it reaches, Delhi
+    or Mumbai reaches too -- so a secondary hub does not add markets; it adds
+    itineraries (Chennai-Bengaluru-London beside Chennai-Delhi-London) and the
+    capacity they share. An earlier version of this test asserted new markets would
+    be served, which depended on which of several equally good plans the solver
+    returned."""
+    base = build_connection_candidates(load_markets(), hubs=["DEL", "BOM"])
+    star = build_connection_candidates(load_markets(), hubs=["DEL", "BOM", "BLR"])
+    via_blr = [c for c in star if c.hub == "BLR"]
+    assert via_blr and len(star) == len(base) + len(via_blr)
+    assert {c.market_id for c in star} == {c.market_id for c in base}
+
+    del_bom = solved(CURRENT, enable_connections=True, hubs=["DEL", "BOM"])
     with_blr = solve_network(CURRENT, enable_connections=True, hubs=["DEL", "BOM", "BLR"])
-    assert set(with_blr.connections_used) - set(del_bom.connections_used)
+    # More ways to connect can only widen the feasible region.
+    assert with_blr.total_contribution_usd >= del_bom.total_contribution_usd * (1 - 0.01)
 
 
-def test_rotations_never_exceed_type_hours_budget(baseline):
+def test_rotations_never_exceed_type_hours_budget(baseline, solved):
     squad = low_load_factor_squad(baseline, threshold=0.60)
-    plan = solve_network(
-        TARGET, enable_rotations=True, hubs=["DEL", "BOM", "BLR"], rotation_squad=squad
-    )
+    plan = solved(TARGET, enable_rotations=True, hubs=["DEL", "BOM", "BLR"], rotation_squad=squad)
     for code, used in plan.fleet_used.items():
         available = plan.fleet_available.get(code, 0.0)
         assert used <= available + 1e-6
 
 
-def test_rotations_contribute_to_leg_market_frequency(baseline):
+def test_rotations_contribute_to_leg_market_frequency(baseline, solved):
     """A rotation loop must show up as ordinary frequency on the two markets it
     serves -- min-service floors and slot caps must still see it."""
     squad = low_load_factor_squad(baseline, threshold=0.60)
-    plan = solve_network(
-        TARGET, enable_rotations=True, hubs=["DEL", "BOM", "BLR"], rotation_squad=squad
-    )
+    plan = solved(TARGET, enable_rotations=True, hubs=["DEL", "BOM", "BLR"], rotation_squad=squad)
     if not plan.rotations_flown:
         pytest.skip("no rotation was profitable for this squad/date")
     by_market = {mp.market_id: mp for mp in plan.market_plans}
@@ -164,40 +179,43 @@ def test_rotations_contribute_to_leg_market_frequency(baseline):
             assert market.total_frequency >= 0  # sanity: field is populated, not orphaned
 
 
-def test_fare_elasticity_can_change_the_objective():
-    baseline = solve_network(CURRENT)
-    elastic = solve_network(CURRENT, enable_fare_elasticity=True)
+def test_fare_elasticity_can_change_the_objective(solved):
+    baseline = solved(CURRENT)
+    elastic = solved(CURRENT, enable_fare_elasticity=True)
     assert elastic.total_contribution_usd != pytest.approx(
         baseline.total_contribution_usd, rel=0.005
     )
 
 
-def test_fare_elasticity_reports_a_realised_fare_for_every_served_market():
-    plan = solve_network(CURRENT, enable_fare_elasticity=True)
+def test_fare_elasticity_reports_a_realised_fare_for_every_served_market(solved):
+    plan = solved(CURRENT, enable_fare_elasticity=True)
     for mp in plan.market_plans:
         assert mp.fare_usd is not None
 
 
-def test_fast_turn_cannot_reduce_contribution():
+def test_fast_turn_cannot_reduce_contribution(solved):
     """Monotonicity, same idiom as test_a_larger_fleet_cannot_make_the_network_worse:
     fast_turn only ever reduces aircraft-hours per trip, so the feasible region can
     only grow."""
     normal = solve_network(TARGET, enforce_min_service=True)
-    fast = solve_network(TARGET, enforce_min_service=True, fast_turn=True)
+    fast = solved(TARGET, enforce_min_service=True, fast_turn=True)
     assert fast.total_contribution_usd >= normal.total_contribution_usd - 1.0
 
 
-def test_fast_turn_respects_every_minimum_service_floor():
+def test_fast_turn_respects_every_minimum_service_floor(solved):
     floors = {m.market_id: m.min_daily_freq for m in load_markets()}
-    plan = solve_network(TARGET, enforce_min_service=True, fast_turn=True)
+    plan = solved(TARGET, enforce_min_service=True, fast_turn=True)
     for mp in plan.market_plans:
         assert mp.total_frequency >= floors.get(mp.market_id, 0)
 
 
 def test_extensions_do_not_mutate_shared_reference_data():
+    """Solved on a small network: whether a solve writes to the shared market
+    objects depends on the code it runs, not on how many markets it is given."""
     before = [m.__dict__.copy() for m in load_markets()]
     solve_network(
         CURRENT,
+        markets=[m for m in load_markets() if m.market_id in SMALL_NETWORK],
         fast_turn=True,
         enable_fare_elasticity=True,
         enable_connections=True,
@@ -209,9 +227,9 @@ def test_extensions_do_not_mutate_shared_reference_data():
     assert before == after
 
 
-def test_all_extensions_compose_without_error():
+def test_all_extensions_compose_without_error(solved):
     """The full 'does this make more money' run: every lever on at once."""
-    baseline = solve_network(CURRENT)
+    baseline = solved(CURRENT)
     squad = low_load_factor_squad(baseline, threshold=0.50)
     plan = solve_network(
         CURRENT,

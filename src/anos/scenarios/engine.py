@@ -39,6 +39,9 @@ class Scenario:
     params: ParamsMutator | None = None
     markets: MarketMutator | None = None
     probabilistic_fleet: bool = False
+    # `solve_network` arguments this scenario changes -- for perturbations that are
+    # not a mutation of fleet, parameters or markets (e.g. which airspace is closed).
+    solve_overrides: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -60,11 +63,18 @@ class ScenarioResult:
 
     @property
     def contribution_delta_usd(self) -> float:
-        return self.plan.total_contribution_usd - self.baseline.total_contribution_usd
+        """Change in the operating result.
+
+        Under the classic allocated treatment that is the change in contribution.
+        With ownership fixed it also nets off the change in what the fleet costs to
+        own -- a delivery slip leaves fewer aircraft to pay for as well as fewer to
+        fly -- which contribution alone would miss.
+        """
+        return self.plan.operating_result_usd - self.baseline.operating_result_usd
 
     @property
     def contribution_delta_pct(self) -> float:
-        base = self.baseline.total_contribution_usd
+        base = self.baseline.operating_result_usd
         return (self.contribution_delta_usd / base * 100) if base else 0.0
 
     @property
@@ -110,7 +120,13 @@ def fuel_shock(pct: float) -> Scenario:
     """Move the jet fuel price by a percentage."""
 
     def mutate(raw: dict[str, Any]) -> None:
-        raw["fuel"]["price_usd_per_kg"] *= 1 + pct / 100.0
+        factor = 1 + pct / 100.0
+        raw["fuel"]["price_usd_per_kg"] *= factor
+        # The calibrated cost build-up carries its own domestic and international
+        # prices; a fuel shock that missed them would move nothing.
+        calibrated = raw.get("calibrated", {}).get("fuel_price_usd_per_kg", {})
+        for scope in calibrated:
+            calibrated[scope] *= factor
 
     return Scenario(
         name=f"fuel_{'up' if pct >= 0 else 'down'}_{abs(int(pct))}pct",
@@ -197,6 +213,46 @@ def risk_adjusted_fleet() -> Scenario:
     )
 
 
+def airspace_change(code: str, *, closed: bool, baseline_closures: tuple[str, ...]) -> Scenario:
+    """Open or close one airspace relative to the baseline's closure set.
+
+    Only meaningful against a baseline solved with `mission_performance=True`: the
+    flat model has no routes to change.
+    """
+    from anos.performance.airspace import load_closures
+
+    name = load_closures()[code].name
+    closures = set(baseline_closures)
+    if closed:
+        closures.add(code)
+    else:
+        closures.discard(code)
+    return Scenario(
+        name=f"airspace_{code.lower()}_{'closed' if closed else 'reopened'}",
+        description=f"{name} airspace {'closes' if closed else 'reopens'}",
+        solve_overrides={"mission_performance": True, "airspace_closures": sorted(closures)},
+    )
+
+
+def airspace_suite(baseline: NetworkPlan) -> list[Scenario]:
+    """Every single-airspace change from the baseline's closure set: each closure
+    currently in force reopening, and each one not in force closing."""
+    from anos.performance.airspace import load_closures
+
+    if not baseline.mission_performance:
+        return []
+    return [
+        airspace_change(
+            code,
+            closed=code not in baseline.airspace_closures,
+            baseline_closures=baseline.airspace_closures,
+        )
+        for code in load_closures()
+        # The Tibetan plateau is terrain, not politics: it does not "reopen".
+        if code != "TIBET"
+    ]
+
+
 def standard_suite() -> list[Scenario]:
     """The scenarios worth running against any plan before committing to it."""
     return [
@@ -221,8 +277,16 @@ def run_scenario(
     baseline: NetworkPlan,
     *,
     month: int | None = None,
+    solve_kwargs: dict[str, Any] | None = None,
 ) -> ScenarioResult:
-    """Solve one scenario against its own copy of the inputs."""
+    """Solve one scenario against its own copy of the inputs.
+
+    `solve_kwargs` forwards opt-in `solve_network` flags, so a scenario is stressed
+    on the same model its baseline was solved on. It defaults to the physical model
+    and cost model recorded on `baseline` (`NetworkPlan.model_kwargs`).
+    """
+    extra = dict(baseline.model_kwargs()) if solve_kwargs is None else dict(solve_kwargs)
+    extra.update(scenario.solve_overrides)
     fleet_cfg = copy.deepcopy(load_fleet_config())
     raw_params = copy.deepcopy(load_params().raw)
     markets = list(load_markets())
@@ -253,8 +317,17 @@ def run_scenario(
             fleet=snapshot,
             params=params,
             scenario=scenario.name,
+            **extra,
         )
-        return ScenarioResult(scenario=scenario, plan=plan, baseline=baseline)
+        # Under soft service floors an unmeetable floor does not raise: the plan
+        # itself carries exactly which commitments had to give.
+        return ScenarioResult(
+            scenario=scenario,
+            plan=plan,
+            baseline=baseline,
+            service_floors_unmeetable=bool(plan.unmet_floors),
+            unmet_floors=sorted(plan.unmet_floors),
+        )
     except InfeasibleNetworkError:
         pass
 
@@ -267,8 +340,8 @@ def run_scenario(
         markets=markets,
         fleet=snapshot,
         params=params,
-        enforce_min_service=False,
         scenario=scenario.name,
+        **{**extra, "enforce_min_service": False},
     )
     served = {p.market_id: p.total_frequency for p in plan.market_plans}
     unmet = sorted(
@@ -291,8 +364,11 @@ def run_suite(
     scenarios: list[Scenario] | None = None,
     *,
     month: int | None = None,
+    solve_kwargs: dict[str, Any] | None = None,
 ) -> list[ScenarioResult]:
     """Run a set of scenarios and return results ordered by impact."""
     suite = scenarios if scenarios is not None else standard_suite()
-    results = [run_scenario(s, target, baseline, month=month) for s in suite]
+    results = [
+        run_scenario(s, target, baseline, month=month, solve_kwargs=solve_kwargs) for s in suite
+    ]
     return sorted(results, key=lambda r: r.contribution_delta_usd)

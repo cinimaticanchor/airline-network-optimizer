@@ -105,16 +105,19 @@ def solve_extended_network(
     enable_rotations: bool = True,
     rotation_lf_threshold: float = 0.50,
     baseline: NetworkPlan | None = None,
+    solve_kwargs: dict[str, object] | None = None,
 ) -> tuple[NetworkPlan, NetworkPlan]:
     """Two-pass workflow shared by the CLI and tests: solve the baseline, find its
     low-load-factor squad, then re-solve with every requested extension switched on.
 
     Returns `(baseline, extended)`. Passing `baseline` in skips the first solve (the
-    caller may already have one, e.g. from `anos solve`).
+    caller may already have one, e.g. from `anos solve`). `solve_kwargs` forwards
+    further opt-in `solve_network` flags (e.g. `mission_performance`) to both solves.
     """
     from anos.optimize.fleet_assignment import solve_network
 
-    base = baseline or solve_network(target, month=month)
+    extra = solve_kwargs or {}
+    base = baseline or solve_network(target, month=month, **extra)
     squad = low_load_factor_squad(base, threshold=rotation_lf_threshold)
 
     extended = solve_network(
@@ -126,5 +129,6 @@ def solve_extended_network(
         hubs=hubs,
         enable_rotations=enable_rotations,
         rotation_squad=squad if enable_rotations else None,
+        **extra,
     )
     return base, extended

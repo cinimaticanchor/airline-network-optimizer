@@ -1,0 +1,25 @@
+# Published timetable block times, for checking anos.performance end to end
+# (route + winds + climb/taxi allowances + schedule padding).
+#
+# Every row is a scheduled gate-to-gate duration from Air India's 2026 timetable as
+# listed by public schedule aggregators (flightmapper, avionio, trip.com, airindia.com;
+# retrieved 2026-10). All are from the period with Pakistani airspace closed, so the
+# model is evaluated with its default closure set. `month` is the month the model is
+# evaluated in: 1 for a northern-winter timetable figure, 7 for a northern-summer one,
+# 10 where the source did not state the season. Where sources quote a range, `low`
+# and `high` bound it; otherwise both are the single published figure.
+origin,destination,type_code,month,block_min_low,block_min_high,flight,note
+DEL,LHR,B787-9,1,645,645,AI111,winter timetable 2 Jan-28 Mar 2026
+DEL,LHR,B787-9,7,600,600,AI111,summer timetable 29 Mar-24 Oct 2026
+LHR,DEL,B787-9,1,565,565,AI112,winter timetable to 28 Mar 2026
+LHR,DEL,B787-9,7,595,595,AI112,summer timetable 29 Mar-24 Oct 2026
+DEL,JFK,A350-900,1,1050,1050,AI101,winter timetable to 7 Mar 2026; nonstop
+DEL,JFK,A350-900,7,1010,1010,AI101,summer timetable from 29 Mar 2026; nonstop
+JFK,DEL,A350-900,1,895,895,AI102,winter timetable to 28 Mar 2026
+JFK,DEL,A350-900,7,950,950,AI102,summer timetable from 29 Mar 2026
+DEL,NRT,B787-8,10,490,490,AI306,season not stated
+NRT,DEL,B787-8,10,585,585,AI307,season not stated
+DEL,SYD,B787-8,10,745,815,AI302,sources range 12h25-13h35 by date
+DEL,SIN,A321neo,10,330,355,AI2380,5h30 most dates; 5h55 on some
+DEL,BOM,A320neo,10,135,145,,2h15 revised block; 2h25 typical listing
+BOM,DEL,A320neo,10,135,135,,2h15 typical listing

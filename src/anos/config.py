@@ -24,6 +24,10 @@ TIMESPACE_FILE = DATA_DIR / "timespace.yaml"
 DEMAND_GROWTH_FILE = DATA_DIR / "demand_growth.yaml"
 EXPANSION_ASSUMPTIONS_FILE = DATA_DIR / "expansion_assumptions.yaml"
 ENGINE_DEGRADATION_FILE = DATA_DIR / "engine_degradation.yaml"
+AIRCRAFT_PERFORMANCE_FILE = DATA_DIR / "aircraft_performance.yaml"
+WINDS_FILE = DATA_DIR / "winds.yaml"
+AIRSPACE_FILE = DATA_DIR / "airspace.yaml"
+VALIDATION_DIR = DATA_DIR / "validation"
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,18 @@ class Params:
     @property
     def business_mix_weight(self) -> float:
         return float(self.raw["demand"]["business_mix_weight"])
+
+    @property
+    def minimum_weekly_pattern(self) -> int:
+        return int(self.raw["demand"]["minimum_weekly_pattern"])
+
+    @property
+    def demand_cv(self) -> float:
+        return float(self.raw["demand"]["uncertainty"]["coefficient_of_variation"])
+
+    @property
+    def spill_breakpoints(self) -> list[float]:
+        return [float(r) for r in self.raw["demand"]["uncertainty"]["relative_breakpoints"]]
 
     # -- operations ---------------------------------------------------------
     @property
@@ -122,9 +138,77 @@ class Params:
     def slot_surcharge_usd(self) -> float:
         return float(self.raw["charges"]["slot_constrained_surcharge_usd"])
 
+    # -- calibrated cost build-up (opt-in) ------------------------------------
+    def calibrated_fuel_price(self, *, domestic: bool) -> float:
+        prices = self.raw["calibrated"]["fuel_price_usd_per_kg"]
+        return float(prices["domestic" if domestic else "international"])
+
+    @property
+    def calibrated_crew_cost_factor(self) -> float:
+        return float(self.raw["calibrated"]["crew_cost_factor"])
+
+    def calibrated_charges_per_departure(
+        self, *, domestic: bool, widebody: bool, mtow_kg: float, sector_km: float
+    ) -> float:
+        """Landing, handling and en-route navigation for one departure."""
+        block = self.raw["calibrated"]["charges"]
+        scope = "domestic" if domestic else "international"
+        tonnes = mtow_kg / 1000.0
+        landing = float(block["landing_per_tonne_usd"][scope]) * tonnes
+        handling = float(block["handling_per_departure_usd"][scope]["wide" if widebody else "narrow"])
+        en_route = float(block["en_route_per_km_usd"][scope]) * sector_km * (tonnes / 50.0) ** 0.5
+        return landing + handling + en_route
+
+    def maintenance_cost(self, generation: str, *, block_hours: float, cycles: int) -> float:
+        """Direct maintenance cost of `block_hours` flown over `cycles` landings."""
+        rate = self.raw["calibrated"]["maintenance"][generation]
+        return float(rate["per_block_hour_usd"]) * block_hours + float(rate["per_cycle_usd"]) * cycles
+
     def cost_per_pax(self, *, domestic: bool) -> float:
         key = "domestic_cost_per_pax_usd" if domestic else "international_cost_per_pax_usd"
         return float(self.raw["passenger"][key])
+
+    # -- cabins (opt-in) -----------------------------------------------------
+    @staticmethod
+    def cabin_family(region: str) -> str:
+        """Which kind of market a region is, for cabin mix and fare ratios."""
+        if region.startswith("domestic"):
+            return "domestic"
+        return "longhaul" if region.startswith("longhaul") else "regional"
+
+    def cabin_demand_shares(self, region: str, business_mix: float) -> dict[str, float]:
+        """Share of a market's passengers wanting each cabin; sums to 1.
+
+        Premium shares scale with the market's business mix; economy is what is left.
+        """
+        block = self.raw["cabins"]
+        base = block["demand_share"][self.cabin_family(region)]
+        scale = business_mix / float(block["reference_business_mix"])
+        premium = {c: float(s) * scale for c, s in base.items() if c != "economy"}
+        total = sum(premium.values())
+        if total > 0.6:  # a pathological mix: keep economy the majority cabin
+            premium = {c: s * 0.6 / total for c, s in premium.items()}
+        return {**premium, "economy": 1.0 - sum(premium.values())}
+
+    def cabin_fares(self, region: str, business_mix: float, blended_fare: float) -> dict[str, float]:
+        """Fare by cabin, such that this market's own demand mix blends to
+        `blended_fare`."""
+        multiples = self.raw["cabins"]["fare_multiple"][self.cabin_family(region)]
+        shares = self.cabin_demand_shares(region, business_mix)
+        blend = sum(share * float(multiples[c]) for c, share in shares.items())
+        economy = blended_fare / blend
+        return {c: economy * float(m) for c, m in multiples.items()}
+
+    def cabin_cost_multiple(self, cabin: str) -> float:
+        return float(self.raw["cabins"]["cost_multiple"][cabin])
+
+    @property
+    def buy_down_recapture(self) -> float:
+        return float(self.raw["cabins"]["buy_down_recapture"])
+
+    @property
+    def upgrade_recapture(self) -> float:
+        return float(self.raw["cabins"]["upgrade_recapture"])
 
     # -- fare elasticity (opt-in) --------------------------------------------
     @property

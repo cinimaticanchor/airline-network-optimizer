@@ -172,16 +172,21 @@ def fleet_on(
     )
 
 
-def daily_aircraft_hours(snapshot: FleetSnapshot) -> dict[str, float]:
-    """Flyable aircraft-hours per day, by type.
+def daily_aircraft_hours(
+    snapshot: FleetSnapshot, params: Params | None = None
+) -> dict[str, float]:
+    """Aircraft-hours a day the fleet has to spend, by type.
 
-    This is the capacity the optimiser spends. It is the product of available
-    airframes and the type's planned daily utilisation -- a new A350 sustains ~15 h/day,
-    a legacy A319 closer to 10.
+    This is the capacity the optimiser spends: available airframes times the hours a
+    day each is in operation, flying or being turned round
+    (`AircraftType.operating_day_h`) -- the same hours a round trip is charged in. A
+    new A350 sustains about 15 block hours a day and is in operation for about 18; an
+    A320neo flies 12 and is in operation for 16.5.
     """
     types = load_aircraft_types()
+    buffer = (params or load_params()).turn_buffer_factor
     return {
-        code: count * types[code].max_daily_util_h
+        code: count * types[code].operating_day_h(buffer)
         for code, count in snapshot.available.items()
         if count > 0
     }

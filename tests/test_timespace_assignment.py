@@ -127,13 +127,13 @@ def test_timespace_scoped_types_pass_tail_feasibility_utilisation_check(ts_plan)
     assert not blocked_types & set(SCOPE)
 
 
-def test_timespace_is_a_strict_refinement_cannot_exceed_aggregate_contribution():
+def test_timespace_is_a_strict_refinement_cannot_exceed_aggregate_contribution(ts_plan, solved):
     """Every constraint the aggregate model enforces is still enforced here, plus
     the flow network on top -- the feasible region can only shrink, so the optimum
     can only fall (within solver-gap noise, same idiom as
     test_a_larger_fleet_cannot_make_the_network_worse)."""
-    aggregate = solve_network(TARGET)
-    timespace = solve_network_timespace(TARGET, timespace_types=SCOPE)
+    aggregate = solved(TARGET)
+    timespace = ts_plan
     assert timespace.total_contribution_usd <= aggregate.total_contribution_usd + (
         0.01 * aggregate.total_contribution_usd
     )
@@ -182,8 +182,13 @@ def test_build_tail_rotations_defaults_to_off(ts_plan):
     assert ts_plan.tail_rotations == []
 
 
-def test_build_tail_rotations_true_populates_rotations():
-    plan = solve_network_timespace(TARGET, timespace_types=SCOPE, build_tail_rotations=True)
+@pytest.fixture(scope="module")
+def rotated_plan():
+    return solve_network_timespace(TARGET, timespace_types=SCOPE, build_tail_rotations=True)
+
+
+def test_build_tail_rotations_true_populates_rotations(rotated_plan):
+    plan = rotated_plan
     assert plan.tail_rotations
     for rotation in plan.tail_rotations:
         assert rotation.type_code in SCOPE
@@ -223,12 +228,12 @@ def test_ground_occupancy_is_populated_unconditionally(ts_plan):
         assert station in eligible_stations[code]
 
 
-def test_tail_rotations_edge_weights_reconcile_with_scheduled_legs():
+def test_tail_rotations_edge_weights_reconcile_with_scheduled_legs(rotated_plan):
     """Integration-level cross-check of the same invariant
     tests/test_tail_routing.py proves in isolation: every scheduled leg's count and
     every ground occupancy's count is exactly accounted for across the decomposed
     rotations -- using a real solved plan, not hand-built fixtures."""
-    plan = solve_network_timespace(TARGET, timespace_types=SCOPE, build_tail_rotations=True)
+    plan = rotated_plan
 
     consumed: dict[tuple, int] = {}
     for rotation in plan.tail_rotations:

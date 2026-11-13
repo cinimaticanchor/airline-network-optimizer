@@ -8,7 +8,6 @@ from datetime import date
 import pytest
 
 from anos.data.loaders import load_fleet_config, load_markets, validate_reference_data
-from anos.optimize.fleet_assignment import solve_network
 from anos.optimize.tail_feasibility import check_plan
 from anos.scenarios.engine import (
     delivery_slip,
@@ -22,8 +21,8 @@ TARGET = date(2027, 3, 1)
 
 
 @pytest.fixture(scope="module")
-def plan():
-    return solve_network(TARGET)
+def plan(solved):
+    return solved(TARGET)
 
 
 # -- reference data ----------------------------------------------------------

@@ -1,0 +1,38 @@
+# Published fuel-burn figures, for checking anos.performance.mission out-of-sample.
+#
+# Source: the sector fuel-burn tables in Wikipedia's "Fuel economy in aircraft"
+# (retrieved 2026-10), which compile manufacturer and trade-press figures (Aircraft
+# Commerce, Leeham, airline analyses). None of these numbers is used to fit the model:
+# each type's range factor is calibrated on its design-range point alone, so every row
+# here is a genuine out-of-sample check. The sources differ in passenger weight, cargo
+# and wind assumptions and are themselves only consistent to roughly +/-10%.
+#
+# `type_code` maps the published variant to the model's type; the A321LR rows are
+# flown on the A321neo's calibration aircraft (three auxiliary tanks, 97 t).
+type_code,variant,seats,sector_km,fuel_kg_per_km
+A319,A319,124,3984,2.93
+A320ceo,A320,150,3984,3.13
+A320neo,A320neo,180,1852,2.79
+A321neo,A321neo,220,1852,3.47
+A321neo,A321LR,154,6300,2.99
+A350-900,A350-900,315,9208,6.03
+A350-900,A350-900,318,10249,6.52
+A350-900,A350-900,315,12116,7.07
+A350-1000,A350-1000,327,10243,7.46
+A350-1000,A350-1000,367,10243,7.58
+B737MAX8,737 MAX 8,166,1220,3.04
+B737MAX8,737 MAX 8,162,1852,2.71
+B737MAX8,737 MAX 8,168,6300,2.86
+B777-200LR,777-200LR,291,9208,7.57
+B777-300ER,777-300ER,382,10199,8.86
+B777-300ER,777-300ER,365,11000,8.49
+B777-300ER,777-300ER,344,13300,8.58
+B777-9,777-9,395,13300,7.69
+B787-8,787-8,248,1852,5.50
+B787-8,787-8,243,8610,5.38
+B787-8,787-8 GEnx,220,10255,5.30
+B787-9,787-9,296,1852,5.67
+B787-9,787-9 GEnx,294,8610,5.85
+B787-9,787-9,304,9208,5.63
+B787-9,787-9 GEnx,266,10249,5.62
+B787-9,787-9,291,12116,7.18

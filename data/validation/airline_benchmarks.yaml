@@ -1,0 +1,33 @@
+# Published airline unit economics, for checking the cost model (anos.costs.unit_costs).
+#
+# IndiGo is the benchmark because it is the one large Indian operator that publishes
+# clean unit metrics every quarter, and it flies the same aircraft family on the same
+# domestic network. Air India does not publish CASK or RASK. The model is therefore
+# checked for landing a plausible full-service premium ABOVE IndiGo, not for matching
+# it; how large that premium should be is a judgement, not a sourced number.
+
+fx_inr_per_usd: 85.0
+
+indigo_fy2025:
+  source: IndiGo fourth-quarter and fiscal-year 2025 results (press release, May 2025)
+  cask_inr: 4.51
+  rask_inr: 5.26
+  yield_inr_per_rpk: 5.15
+  load_factor: 0.86
+  # Fuel CASK was reported at INR 1.60 for the fourth quarter; earlier quarters of
+  # the year ran higher.
+  fuel_cask_inr: [1.60, 1.75]
+  # The sector the model is evaluated on to compare like with like. STATED
+  # ASSUMPTION: IndiGo's average stage is taken as roughly Delhi-Mumbai length.
+  reference_market: DEL-BOM
+  reference_type: A320neo
+  # IndiGo flies the A320neo in a single 186-seat cabin. Unit cost is per seat, so
+  # the same aircraft at Air India's 164 seats costs about an eighth more per
+  # seat-km before any other difference. The cost inputs are therefore checked at
+  # IndiGo's density, and the airline's own layout is reported beside it.
+  reference_seats: 186
+
+air_india_fy2025:
+  source: Air India FY2025 results as reported in the Indian business press (Aug 2025)
+  operating_revenue_inr_crore: 76754
+  net_loss_inr_crore: 10859

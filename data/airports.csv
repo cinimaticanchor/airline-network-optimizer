@@ -1,6 +1,23 @@
+# Airports in the network.
+#
+# daily_slot_cap -- the most departures a day the plan may schedule at the airport on
+#   the routes in markets.csv. It is Air India's allocation on those routes, not the
+#   airport's capacity.
+#
+#   At Delhi and Mumbai, the two slot-coordinated hubs, it is set to what the airline
+#   already flies there on the modelled routes: the sum over those routes of the
+#   middle of each one's daily frequency range in markets.csv (Delhi 119 domestic +
+#   47.5 international; Mumbai 71 + 23). The plan may move departures between routes
+#   but not add to the total. data/validation/airport_departures.csv holds the
+#   published counts this is checked against -- Air India flies 180 domestic
+#   departures a day from Delhi and about 128 from Mumbai, so the modelled routes are
+#   roughly two-thirds and a half of its domestic flying at each. Add a market at
+#   either airport and its cap has to rise with it (`anos validate` checks).
+#
+#   Elsewhere the figure is a generous ceiling that is not expected to bind.
 iata,name,city,country,lat,lon,widebody_capable,slot_constrained,daily_slot_cap,curfew,timezone_offset_h
-DEL,Indira Gandhi Intl,Delhi,IN,28.5562,77.1000,yes,yes,120,no,5.5
-BOM,Chhatrapati Shivaji Maharaj Intl,Mumbai,IN,19.0887,72.8679,yes,yes,72,no,5.5
+DEL,Indira Gandhi Intl,Delhi,IN,28.5562,77.1000,yes,yes,167,no,5.5
+BOM,Chhatrapati Shivaji Maharaj Intl,Mumbai,IN,19.0887,72.8679,yes,yes,94,no,5.5
 BLR,Kempegowda Intl,Bengaluru,IN,13.1979,77.7063,yes,yes,90,no,5.5
 MAA,Chennai Intl,Chennai,IN,12.9941,80.1709,yes,no,60,no,5.5
 HYD,Rajiv Gandhi Intl,Hyderabad,IN,17.2403,78.4294,yes,no,60,no,5.5

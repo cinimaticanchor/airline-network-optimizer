@@ -3,14 +3,17 @@ curve, its fleet-age estimation, and its opt-in wiring into the cost engine."""
 
 from __future__ import annotations
 
+import copy
 from datetime import date
 
 import pytest
 
+from anos.config import Params, load_params
 from anos.costs.economics import build_economics, leg_economics
 from anos.costs.engine_degradation import (
     DegradationAssumptions,
     degradation_pct,
+    degraded_fuel_burn_by_type,
     degraded_fuel_burn_kgh,
     estimate_fleet_average_age,
     load_degradation_assumptions,
@@ -166,16 +169,34 @@ def test_degraded_fuel_burn_is_never_below_nominal():
 
 def test_enabling_engine_degradation_increases_cost_for_an_aged_fleet():
     """A target date well past the fleet's anchor should show a real, material cost
-    increase once degradation is enabled -- not just numerical noise."""
+    increase once degradation is enabled -- not just numerical noise.
+
+    The cost comparison is made on one schedule. Two separately optimised plans need
+    not differ the way their inputs do: dearer flying can mean less of it, and so a
+    *lower* total cost, which is what an earlier version of this test tripped over."""
     target = date(2031, 3, 1)
     baseline = solve_network(target)
-    degraded = solve_network(target, enable_engine_degradation=True)
+    nominal = build_economics()
+    degraded = build_economics(degraded_fuel_burn=degraded_fuel_burn_by_type(target))
 
-    assert degraded.total_cost_usd > baseline.total_cost_usd
-    assert degraded.total_contribution_usd < baseline.total_contribution_usd
+    def cost_of_the_baseline_schedule(economics):
+        return sum(
+            economics[(mp.market_id, code)].cost_per_round_trip_usd * n
+            for mp in baseline.market_plans
+            for code, n in mp.frequencies.items()
+        )
+
     # The effect should be a real, few-percent-scale impact, not a rounding artifact.
-    relative_increase = (degraded.total_cost_usd - baseline.total_cost_usd) / baseline.total_cost_usd
+    relative_increase = (
+        cost_of_the_baseline_schedule(degraded) / cost_of_the_baseline_schedule(nominal) - 1.0
+    )
     assert relative_increase > 0.001
+
+    # Re-optimising on the dearer costs cannot beat the plan made on the cheaper
+    # ones, beyond the gap each solve is allowed to stop within.
+    reoptimised = solve_network(target, enable_engine_degradation=True)
+    slack = 1.0 + 2.0 * load_params().solver_relative_gap
+    assert reoptimised.total_contribution_usd <= baseline.total_contribution_usd * slack
 
 
 # -- sensitivity bands -------------------------------------------------------------
@@ -209,11 +230,34 @@ def test_higher_sensitivity_band_costs_more_at_an_aged_target():
     markets = [m for m in load_markets() if m.market_id in ("DEL-BOM", "BLR-MAA", "DEL-BLR")]
     bands = sensitivity_bands(load_degradation_assumptions())
 
-    costs = {}
-    for name, band in bands.items():
-        plan = solve_network(
-            target, markets=markets, enable_engine_degradation=True, degradation_assumptions=band
-        )
-        costs[name] = plan.total_cost_usd
+    # The bands differ by about 0.2% of cost -- less than the solver's default 0.5%
+    # gap, so at that gap the comparison was decided by which incumbent the search
+    # happened to stop on. Solve this small network to proven optimality instead.
+    raw = copy.deepcopy(load_params().raw)
+    raw["solver"]["relative_gap"] = 0.0
+    exact = Params(raw=raw)
 
-    assert costs["low"] <= costs["central"] <= costs["high"]
+    plans = {
+        name: solve_network(
+            target, markets=markets, params=exact,
+            enable_engine_degradation=True, degradation_assumptions=band,
+        )
+        for name, band in bands.items()
+    }
+
+    # More burn can never raise the best achievable contribution...
+    assert (
+        plans["low"].total_contribution_usd
+        >= plans["central"].total_contribution_usd
+        >= plans["high"].total_contribution_usd
+    )
+    # ...and where the plan itself does not change, it simply costs more to fly.
+    def flown(plan):
+        return {p.market_id: p.frequencies for p in plan.market_plans}
+
+    if flown(plans["low"]) == flown(plans["central"]) == flown(plans["high"]):
+        assert (
+            plans["low"].total_cost_usd
+            < plans["central"].total_cost_usd
+            < plans["high"].total_cost_usd
+        )

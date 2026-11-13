@@ -10,6 +10,7 @@ from datetime import date
 
 import pytest
 
+from anos.config import load_params
 from anos.costs.economics import build_economics
 from anos.data.fleet_timeline import daily_aircraft_hours, fleet_on
 from anos.data.loaders import load_aircraft_types, load_airports, load_markets
@@ -20,8 +21,8 @@ TARGET = date(2027, 3, 1)
 
 
 @pytest.fixture(scope="module")
-def plan():
-    return solve_network(TARGET)
+def plan(solved):
+    return solved(TARGET)
 
 
 def test_solver_reaches_a_solution(plan):
@@ -105,19 +106,25 @@ def test_frequencies_sum_to_the_market_total(plan):
         assert sum(mp.frequencies.values()) == mp.total_frequency
 
 
+# Each solve stops within the solver's relative gap of its own optimum, so two solves
+# can only be ordered to that resolution. Comparing them to the dollar made these
+# tests pass or fail on which incumbent a multi-threaded search happened to stop at.
+_GAP_FLOOR = 1.0 - load_params().solver_relative_gap
+
+
 def test_releasing_service_floors_cannot_reduce_contribution():
     """Dropping a constraint can only widen the feasible set, so the objective must
     not fall. A drop here means the model is mis-specified."""
     constrained = solve_network(TARGET)
     free = solve_network(TARGET, enforce_min_service=False)
-    assert free.total_contribution_usd >= constrained.total_contribution_usd - 1.0
+    assert free.total_contribution_usd >= constrained.total_contribution_usd * _GAP_FLOOR
 
 
 def test_a_larger_fleet_cannot_make_the_network_worse():
     """Monotonicity in capacity -- another way the model would be mis-specified."""
     lean = solve_network(TARGET, fleet=fleet_on(TARGET, probabilistic=True))
     full = solve_network(TARGET, fleet=fleet_on(TARGET, probabilistic=False))
-    assert full.total_contribution_usd >= lean.total_contribution_usd - 1.0
+    assert full.total_contribution_usd >= lean.total_contribution_usd * _GAP_FLOOR
 
 
 def test_seasonality_changes_the_answer():

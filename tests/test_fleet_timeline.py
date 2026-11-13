@@ -4,12 +4,15 @@ downstream is confidently wrong. These tests pin the behaviour that matters."""
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from datetime import date
 
 import pytest
 
+from anos.config import load_params
+from anos.costs.economics import leg_economics
 from anos.data.fleet_timeline import daily_aircraft_hours, fleet_on, timeline
-from anos.data.loaders import load_fleet_config
+from anos.data.loaders import load_aircraft_types, load_fleet_config, load_markets
 
 
 @pytest.fixture
@@ -96,15 +99,55 @@ def test_low_confidence_programme_is_discounted_hardest(cfg):
     assert shortfall("B777-9") > shortfall("A320neo")
 
 
-def test_daily_hours_scale_with_type_utilisation(cfg):
-    """Flyable hours are airframes times that type's planned daily utilisation."""
-    from anos.data.loaders import load_aircraft_types
-
+def test_daily_hours_are_airframes_times_the_operating_day(cfg):
+    """Capacity is airframes times the hours a day each is in operation -- its block
+    utilisation plus the turnarounds that go with it."""
     snap = fleet_on(date(2027, 1, 1), config=cfg)
     hours = daily_aircraft_hours(snap)
     types = load_aircraft_types()
+    buffer = load_params().turn_buffer_factor
     for code, h in hours.items():
-        assert h == pytest.approx(snap.available[code] * types[code].max_daily_util_h)
+        assert h == pytest.approx(snap.available[code] * types[code].operating_day_h(buffer))
+        assert h > snap.available[code] * types[code].max_daily_util_h
+
+
+def test_an_aircraft_filling_its_operating_day_flies_its_block_utilisation():
+    """The definition. Fill the operating day with the type's usual sector and a
+    planned turn after each, and the block hours flown are the quoted utilisation."""
+    buffer = load_params().turn_buffer_factor
+    for ac in load_aircraft_types().values():
+        turn_h = ac.min_turn_min * buffer / 60.0
+        sectors = ac.operating_day_h(buffer) / (ac.typical_sector_h + turn_h)
+        assert sectors * ac.typical_sector_h == pytest.approx(ac.max_daily_util_h)
+        # In operation for longer than it is airborne, and never round the clock.
+        assert ac.max_daily_util_h < ac.operating_day_h(buffer) < 19.0, ac.code
+
+
+def test_short_haul_spends_more_of_its_day_on_the_ground_than_long_haul():
+    buffer = load_params().turn_buffer_factor
+    types = load_aircraft_types()
+
+    def airborne_share(code):
+        return types[code].max_daily_util_h / types[code].operating_day_h(buffer)
+
+    assert airborne_share("A320neo") < 0.75 < 0.84 < airborne_share("A350-900")
+
+
+def test_a_narrowbody_flies_the_trunk_nearly_three_times_a_day():
+    """Delhi-Mumbai and back takes about six hours with its two turns. Charged
+    against block utilisation alone -- as this model once did -- an A320neo managed
+    two a day; in practice it is close to three."""
+    market = next(m for m in load_markets() if m.market_id == "DEL-BOM")
+    ac = load_aircraft_types()["A320neo"]
+    round_trip_h = leg_economics(market, ac).aircraft_hours_consumed
+    a_day = ac.operating_day_h(load_params().turn_buffer_factor) / round_trip_h
+    assert 2.8 < a_day < 3.4
+    assert ac.max_daily_util_h / round_trip_h < 2.4
+
+
+def test_a_type_with_no_usual_sector_is_held_to_its_block_utilisation():
+    ac = replace(load_aircraft_types()["A320neo"], typical_sector_h=0.0)
+    assert ac.operating_day_h(1.25) == ac.max_daily_util_h
 
 
 def test_timeline_is_ordered_and_covers_the_range():

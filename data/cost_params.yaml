@@ -32,6 +32,87 @@ charges:
     wide_per_departure_usd: 9800
   slot_constrained_surcharge_usd: 1200
 
+# CALIBRATED COST BUILD-UP (opt-in via solve_network(calibrated_costs=True); the CLI
+# uses it by default). The flat figures elsewhere in this file were order-of-magnitude
+# placeholders. Checked against the one clean public benchmark for Indian narrowbody
+# flying -- IndiGo's FY2025 unit costs (CASK INR 4.51, of which fuel about INR 1.6-1.75,
+# at an 86% load factor) -- they put crew at roughly twice and airport charges at two to
+# three times what an Indian operator pays, carried no maintenance cost at all, and
+# priced domestic fuel below what domestic uplift costs. This block replaces those
+# inputs. `anos unit-costs` shows the result against the benchmark: an A320neo on a
+# Delhi-Mumbai-length sector comes out about a fifth above IndiGo, which is a
+# plausible full-service premium -- that premium is NOT independently sourced.
+#
+# Every figure is a Tier 1 public-source proxy. Replace with contracted rates in Tier 2.
+calibrated:
+  fuel_price_usd_per_kg:
+    # Domestic uplift carries state VAT and excise; international uplift is bonded
+    # in India and bought at foreign into-plane prices abroad.
+    domestic: 1.07
+    international: 0.82
+  # Multiplier on each type's crew_cost_per_block_hour_usd in aircraft_types.yaml,
+  # which reflects a high-wage carrier's flight and cabin crew cost.
+  crew_cost_factor: 0.45
+  charges:
+    # Landing, parking and terminal navigation: per tonne of maximum take-off weight.
+    landing_per_tonne_usd: {domestic: 7, international: 18}
+    # Ground handling per departure.
+    handling_per_departure_usd:
+      domestic: {narrow: 450, wide: 1500}
+      international: {narrow: 1200, wide: 3500}
+    # En-route navigation: per km flown, at a 50 t reference weight, scaled by
+    # sqrt(MTOW / 50 t) -- the standard service-unit formula. Europe-bound sectors
+    # cross several expensive charging zones; Indian domestic route charges are low.
+    en_route_per_km_usd: {domestic: 0.22, international: 0.50}
+  # Direct maintenance: line and heavy checks, components, engine shop visits and
+  # life-limited parts. Part is driven by hours flown and part by cycles (every
+  # landing wears gear, brakes and engine LLPs whatever the sector length), which is
+  # why short sectors are expensive to maintain per hour. Anchored on published
+  # fleet-average direct maintenance cost (about USD 680 per flight hour for
+  # narrowbodies and USD 1,200 for twin-engine widebodies), split roughly 60/40
+  # between hours and cycles, then moved 10-15% by generation.
+  maintenance:
+    neo:             {per_block_hour_usd: 380, per_cycle_usd: 500}
+    legacy:          {per_block_hour_usd: 450, per_cycle_usd: 590}
+    new_widebody:    {per_block_hour_usd: 800, per_cycle_usd: 2350}
+    legacy_widebody: {per_block_hour_usd: 950, per_cycle_usd: 2800}
+
+# Cabins (opt-in via solve_network(cabin_revenue=True); the CLI uses it by default).
+#
+# markets.csv gives one blended fare per market. That hides what a premium cabin is
+# for: a few percent of passengers paying several times the economy fare. Here each
+# market's demand is split by the cabin it wants to buy and its blended fare is
+# unpicked into cabin fares, so that an aircraft earns according to the cabins it
+# actually has. Seat counts by cabin are the airline's published layouts
+# (aircraft_types.yaml); everything in this block is a STATED ASSUMPTION at the order
+# of magnitude of published fare ratios and cabin mixes, not booking data.
+cabins:
+  # Share of a market's passengers wanting each cabin, by kind of market.
+  demand_share:
+    longhaul: {first: 0.006, business: 0.085, premium_economy: 0.070, economy: 0.839}
+    regional: {business: 0.060, premium_economy: 0.050, economy: 0.890}
+    domestic: {business: 0.050, premium_economy: 0.080, economy: 0.870}
+  # Premium shares above are for a market of this business mix, and scale in
+  # proportion to the market's own (markets.csv business_mix): a business trunk has
+  # more premium demand than a leisure route.
+  reference_business_mix: 0.45
+  # Each cabin's fare as a multiple of the economy fare. The economy fare itself is
+  # solved per market so that the blend reproduces markets.csv's avg_fare_usd.
+  fare_multiple:
+    longhaul: {first: 7.0, business: 4.0, premium_economy: 1.8, economy: 1.0}
+    regional: {first: 5.0, business: 3.0, premium_economy: 1.6, economy: 1.0}
+    domestic: {first: 4.0, business: 2.6, premium_economy: 1.5, economy: 1.0}
+  # Per-passenger variable cost by the cabin sat in, as a multiple of the base
+  # figure: lounges, catering and space-related service cost more up front.
+  cost_multiple: {first: 5.0, business: 3.0, premium_economy: 1.5, economy: 1.0}
+  # Of the demand a cabin cannot seat, the share that travels in another cabin
+  # instead; the rest is lost. Buying down is common: most passengers who cannot get
+  # the cabin they wanted will take the next one, at its fare. Upgrading is not: an
+  # airline fills empty premium seats with oversold economy passengers (at the
+  # economy fare) only some of the time.
+  buy_down_recapture: 0.6
+  upgrade_recapture: 0.25
+
 # Per-passenger variable cost: catering, commissions, distribution, pax handling.
 passenger:
   domestic_cost_per_pax_usd: 14
@@ -56,6 +137,25 @@ demand:
   #
   # NOTE: spilled demand is assumed lost entirely. Recapture onto another Air India
   # flight in the same market is not modelled, which makes spill figures conservative.
+  #
+  # Weekly planning (opt-in via solve_network(weekly_frequencies=True); the CLI uses
+  # it by default). A type that flies a route at all flies it at least this many
+  # times a week: an airline does not schedule a single weekly rotation of one
+  # aircraft type on a route, because crews, handling and sales all need a pattern.
+  minimum_weekly_pattern: 3
+  #
+  # Day-to-day demand variation (opt-in via solve_network(demand_uncertainty=True);
+  # the CLI uses it by default -- see anos.forecast.spill).
+  uncertainty:
+    # Coefficient of variation of a market's daily demand around its forecast: the
+    # "K-factor" of the airline spill model. STATED ASSUMPTION, at the commonly
+    # used planning value; it bundles day-of-week and random variation, both of
+    # which this one-representative-day model otherwise hides. Replace with the
+    # dispersion measured from the airline's own booking history in Tier 2.
+    coefficient_of_variation: 0.30
+    # Capacities, as multiples of mean demand, at which the expected-carriage curve
+    # is pinned exactly. Denser where the curve bends, around capacity = demand.
+    relative_breakpoints: [0.0, 0.4, 0.6, 0.75, 0.9, 1.0, 1.1, 1.25, 1.45, 1.75, 2.2]
 
 # Operating envelope.
 operations:

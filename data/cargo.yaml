@@ -1,0 +1,57 @@
+# Belly cargo (anos.costs.cargo). Opt-in via solve_network(belly_cargo=True); the CLI
+# uses it by default.
+#
+# A passenger widebody on a long sector carries ten to twenty tonnes of freight under
+# the floor, and on India-Europe and India-North America lanes that is a material
+# share of what the flight earns. Leaving it out understates widebody long haul and
+# tilts type choice toward whichever aircraft has the cheapest seat.
+#
+# How much a flight can carry is physics, and comes from the mission-performance
+# model: the payload left once the cabin is full, each direction, on a
+# reliability-wind day. It is then capped by hold volume. What follows here is the
+# commercial side, and every figure is a STATED ASSUMPTION / Tier 1 proxy at the
+# order of magnitude of published lane rates -- replace with the airline's own cargo
+# revenue accounting in Tier 2.
+
+# Freight stows at well under the density of water; a hold "cubes out" before it
+# "weighs out" on most sectors short of the payload-range limit.
+density_kg_per_m3: 160
+# Hold volume a checked bag displaces, per passenger carried.
+baggage_m3_per_pax: 0.125
+
+# Total lower-hold volume, cubic metres (containers plus bulk). Manufacturer figures.
+hold_volume_m3:
+  A319: 27.7
+  A320ceo: 37.4
+  A320neo: 37.4
+  A321ceo: 51.7
+  A321neo: 51.7
+  A321XLR: 43.0        # the rear centre tank takes hold space
+  B737MAX8: 43.7
+  B737MAX10: 51.4
+  B787-8: 138.2
+  B787-9: 172.5
+  A350-900: 172.4
+  A350-1000: 208.2
+  B777-200LR: 162.0
+  B777-300ER: 201.6
+  B777-9: 215.0        # estimate -- not yet certified
+
+# Net cargo yield, USD per kg carried one way, by market region. Long-haul lanes out
+# of India earn several times what short regional and domestic lanes do.
+yield_usd_per_kg:
+  longhaul_americas: 2.60
+  longhaul_europe: 1.70
+  longhaul_pacific: 2.00
+  longhaul_asia: 1.50
+  regional_asia: 0.90
+  gulf: 0.70
+  regional_saarc: 0.50
+  domestic: 0.30       # any region beginning "domestic"
+
+# Share of the available capacity that actually fills, averaged over both
+# directions. Lanes are imbalanced: one direction is usually much fuller.
+load_factor: 0.60
+
+# Terminal handling, screening and documentation, per kg carried.
+handling_cost_usd_per_kg: 0.22

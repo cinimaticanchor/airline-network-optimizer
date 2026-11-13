@@ -13,12 +13,18 @@ project's life:
    slot caps makes the plan worse, not better. `is_slot_saturated` is the guard: a
    market-spill signal traced to a saturated airport is marked `actionable=False` so
    `anos.planning.fleet_expansion` never proposes an order to fix it.
+
+And a third, found later: **aircraft-hours come in whole round trips.** A small fleet
+can be flying every rotation it can fit and still show well under the utilisation
+threshold, because the hours left over are shorter than its shortest round trip.
+`effective_utilisation` counts a type in that state as full.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
+from anos.costs.economics import economics_for_plan
 from anos.data.loaders import load_airports
 from anos.models import ConstraintSignal, LadderResult, TrajectoryPoint
 from anos.optimize.tail_feasibility import slot_usage_by_airport
@@ -71,6 +77,28 @@ def is_slot_saturated(
     )
 
 
+def effective_utilisation(checkpoint: TrajectoryPoint) -> dict[str, float]:
+    """Share of each type's hours the checkpoint's plan uses -- counted as all of
+    them where what is left could not fit one more round trip on any route the type
+    flies.
+
+    Without this a two-aircraft fleet that spills three-quarters of its market's
+    demand reads as 85% used, and no shortage is ever raised.
+    """
+    plan = checkpoint.plan
+    economics = economics_for_plan(plan, markets=list(checkpoint.grown_markets))
+    shares = dict(checkpoint.utilisation())
+    for code, available in plan.fleet_available.items():
+        round_trips = [
+            economics[(mp.market_id, code)].aircraft_hours_consumed
+            for mp in plan.market_plans
+            if mp.frequencies.get(code, 0) > 0 and (mp.market_id, code) in economics
+        ]
+        if round_trips and available - plan.fleet_used.get(code, 0.0) < min(round_trips):
+            shares[code] = 1.0
+    return shares
+
+
 def detect_signals(
     ladder: LadderResult,
     *,
@@ -89,8 +117,9 @@ def detect_signals(
     signals: list[ConstraintSignal] = []
 
     type_codes = sorted({t for c in ladder.checkpoints for t in c.plan.fleet_available})
+    utilisation = [effective_utilisation(c) for c in ladder.checkpoints]
     for type_code in type_codes:
-        series = ladder.utilisation_series(type_code)
+        series = [shares.get(type_code, 0.0) for shares in utilisation]
         first_year = first_persistent_binding_year(series, years, fleet_utilisation_threshold)
         if first_year is None:
             continue
@@ -101,8 +130,9 @@ def detect_signals(
                 first_binding_year=first_year,
                 last_checkpoint_year=years[-1],
                 detail=(
-                    f"{type_code} utilisation reaches {fleet_utilisation_threshold:.0%}+ for "
-                    f"two consecutive checkpoints starting {first_year}"
+                    f"{type_code} utilisation reaches {fleet_utilisation_threshold:.0%}+ (or "
+                    f"leaves no room for another round trip) for two consecutive "
+                    f"checkpoints starting {first_year}"
                 ),
             )
         )

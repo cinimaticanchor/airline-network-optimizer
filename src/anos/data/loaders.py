@@ -15,8 +15,10 @@ from typing import Any
 import yaml
 
 from anos.config import (
+    AIRCRAFT_PERFORMANCE_FILE,
     AIRCRAFT_TYPES_FILE,
     AIRPORTS_FILE,
+    AIRSPACE_FILE,
     DEMAND_GROWTH_FILE,
     ENGINE_DEGRADATION_FILE,
     EXPANSION_ASSUMPTIONS_FILE,
@@ -24,8 +26,14 @@ from anos.config import (
     HUB_TOPOLOGY_FILE,
     MARKETS_FILE,
     TIMESPACE_FILE,
+    VALIDATION_DIR,
+    WINDS_FILE,
 )
 from anos.models import AircraftType, Airport, MaintenanceProgramme, Market
+
+# Cabins from the front of the aircraft back. The order matters: a passenger can be
+# seated in a higher cabin than they paid for, never a lower one.
+CABIN_ORDER = ("first", "business", "premium_economy", "economy")
 
 
 def _yes(value: str) -> bool:
@@ -56,9 +64,15 @@ def load_aircraft_types(path: Path | None = None) -> dict[str, AircraftType]:
             fuel_burn_kgh=float(spec["fuel_burn_kgh"]),
             min_turn_min=int(spec["min_turn_min"]),
             max_daily_util_h=float(spec["max_daily_util_h"]),
+            typical_sector_h=float(spec.get("typical_sector_h", 0.0)),
             ownership_cost_per_day_usd=float(spec["ownership_cost_per_day_usd"]),
             crew_cost_per_block_hour_usd=float(spec["crew_cost_per_block_hour_usd"]),
             generation=spec["generation"],
+            cabins=tuple(
+                (cabin, int(spec["cabins"][cabin]))
+                for cabin in CABIN_ORDER
+                if cabin in spec.get("cabins", {})
+            ),
         )
     return out
 
@@ -192,6 +206,63 @@ def load_engine_degradation_config(path: Path | None = None) -> dict[str, Any]:
         return yaml.safe_load(fh)
 
 
+@lru_cache(maxsize=1)
+def load_aircraft_performance_config(path: Path | None = None) -> dict[str, Any]:
+    """Mass limits, design-range points and mission policy for `anos.performance`
+    (opt-in mission-performance model)."""
+    with open(path or AIRCRAFT_PERFORMANCE_FILE, encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+@lru_cache(maxsize=1)
+def load_winds_config(path: Path | None = None) -> dict[str, Any]:
+    """Upper-wind climatology for `anos.performance.winds`."""
+    with open(path or WINDS_FILE, encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+@lru_cache(maxsize=1)
+def load_airspace_config(path: Path | None = None) -> dict[str, Any]:
+    """Closed-airspace polygons for `anos.performance.airspace`."""
+    with open(path or AIRSPACE_FILE, encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+# The slot-coordinated hubs, where the plan may reallocate the departures the airline
+# already has but not add to them. See the header of airports.csv.
+COORDINATED_HUBS = ("DEL", "BOM")
+
+
+def load_airport_departures(path: Path | None = None) -> dict[str, float]:
+    """Air India's published domestic departures a day by airport -- the most recent
+    figure for each (`data/validation/airport_departures.csv`)."""
+    latest: dict[str, tuple[str, float]] = {}
+    with open(path or VALIDATION_DIR / "airport_departures.csv", encoding="utf-8", newline="") as fh:
+        rows = (line for line in fh if not line.lstrip().startswith("#"))
+        for row in csv.DictReader(rows):
+            if row["iata"] not in latest or row["as_of"] > latest[row["iata"]][0]:
+                latest[row["iata"]] = (row["as_of"], float(row["domestic_daily_departures"]))
+    return {iata: departures for iata, (_, departures) in latest.items()}
+
+
+def scheduled_departures(
+    iata: str, markets: list[Market], airports: dict[str, Airport]
+) -> tuple[float, float]:
+    """`(domestic, international)` departures a day the airline is estimated to fly
+    from an airport on the modelled routes: the middle of each route's daily
+    frequency range, which was drawn from published schedules."""
+    domestic = international = 0.0
+    for m in markets:
+        if iata not in (m.origin, m.destination):
+            continue
+        middle = (m.min_daily_freq + m.max_daily_freq) / 2.0
+        if airports[m.origin].is_domestic and airports[m.destination].is_domestic:
+            domestic += middle
+        else:
+            international += middle
+    return domestic, international
+
+
 def validate_reference_data() -> list[str]:
     """Cross-check the reference set for internal consistency.
 
@@ -208,6 +279,13 @@ def validate_reference_data() -> list[str]:
     for code in fleet.get("in_service", {}):
         if code not in types:
             problems.append(f"fleet.yaml in_service references unknown type '{code}'")
+
+    for code, ac in types.items():
+        if sum(ac.cabin_seats.values()) != ac.seats:
+            problems.append(
+                f"aircraft_types.yaml '{code}' cabins sum to {sum(ac.cabin_seats.values())} "
+                f"but seats is {ac.seats}"
+            )
 
     for block in ("orders", "retirements", "retrofits"):
         for entry in fleet.get(block, []) or []:
@@ -240,6 +318,25 @@ def validate_reference_data() -> list[str]:
             problems.append(f"market '{m.market_id}' has business_mix outside 0..1")
         if not 0.0 <= m.competition_index <= 1.0:
             problems.append(f"market '{m.market_id}' has competition_index outside 0..1")
+
+    # A coordinated hub's slot cap is what the airline already flies there on the
+    # modelled routes -- and that cannot be more than it is known to fly in total.
+    if not any("unknown airport" in p for p in problems):
+        published = load_airport_departures()
+        for hub in COORDINATED_HUBS:
+            domestic, international = scheduled_departures(hub, markets, airports)
+            cap = airports[hub].daily_slot_cap
+            if abs(cap - (domestic + international)) > 1.0:
+                problems.append(
+                    f"airports.csv gives {hub} a slot cap of {cap}, but the routes in markets.csv "
+                    f"are scheduled for {domestic + international:.1f} departures a day there "
+                    f"(the middle of each frequency range); the two must agree"
+                )
+            if hub in published and domestic > published[hub]:
+                problems.append(
+                    f"markets.csv schedules {domestic:.1f} domestic departures a day at {hub}, "
+                    f"more than the {published[hub]:g} the airline is published as flying"
+                )
 
     topology = load_hub_topology()
     for hub in topology["hubs"]["primary"] + topology["hubs"]["secondary_candidates"]:

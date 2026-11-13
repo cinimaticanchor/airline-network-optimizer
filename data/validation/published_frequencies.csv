@@ -1,0 +1,40 @@
+# Air India's published flight frequencies, for checking what the optimiser chooses
+# against what the airline actually schedules (anos backtest).
+#
+# Each row is a weekly one-way frequency taken from the airline's 2026 schedule as
+# reported in its own press releases and by schedule trackers (aeroroutes, CAPA, trade
+# press; retrieved 2026-10). `weekly` is the airline's planned frequency. Where the
+# airline temporarily cut a route in summer 2026 (it trimmed its long-haul network
+# from June to August citing fuel prices and airspace restrictions), `weekly` is the
+# planned figure it returned to and `note` records the cut.
+#
+# This is a sample of routes for which a figure was explicitly published, not the
+# whole timetable, and it is a year earlier than the model's default planning date.
+# Routes where the sources disagreed or the figure was ambiguous were left out.
+market_id,weekly,source,note
+DEL-LHR,28,aeroroutes NW26 Delhi-London changes,from 25 Oct 2026
+BOM-LHR,14,Air India London services upgrade,double daily
+DEL-JFK,7,Air India network adjustments May 2026,daily throughout
+DEL-SFO,10,aeroroutes NS26 changes,cut to 7 weekly Jun-Aug 2026
+DEL-YYZ,10,aeroroutes NS26 changes,cut to 5 weekly Jun-Jul 2026
+DEL-YVR,7,Air India network adjustments May 2026,cut to 5 weekly Jun-Aug 2026
+DEL-SIN,24,CAPA summary of May 2026 adjustments,cut to 14 weekly Jun-Aug 2026
+DEL-BKK,28,CAPA summary of May 2026 adjustments,cut to 21 weekly from Jul 2026
+DEL-SYD,7,CAPA summary of May 2026 adjustments,cut to 4 weekly Jun-Aug 2026
+DEL-MEL,7,CAPA summary of May 2026 adjustments,cut to 4 weekly Jun-Aug 2026
+DEL-HND,7,aeroroutes NS26 changes,daily; Tokyo service moved from Narita
+DEL-NRT,0,aeroroutes NS26 changes,Tokyo service moved to Haneda
+DEL-ICN,6,aeroroutes NS26 changes,from Apr 2026
+DEL-CPH,4,aeroroutes NS26 changes,from Mar 2026
+DEL-MXP,5,aeroroutes NS26 changes,from Mar 2026
+DEL-TLV,5,aeroroutes NS26 changes,from Aug 2026
+DEL-BHX,3,aeroroutes NS26 changes,from Aug 2026
+DEL-FRA,7,Air India European network,daily
+DEL-CDG,7,Air India European network,daily
+DEL-AMS,7,Air India European network,daily
+BOM-FRA,5,aeroroutes NS26 changes,from Aug 2026
+DEL-DXB,28,schedule listings 2026,sources vary between 4 and 5 daily
+DEL-BOM,148,schedule listings 2026,about 21 daily
+BOM-BLR,49,schedule listings 2026,daily x7
+DEL-CCU,35,Air India domestic additions,2024 figure plus later additions
+BOM-CCU,28,Air India domestic additions,2024 figure

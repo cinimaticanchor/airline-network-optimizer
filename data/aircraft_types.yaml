@@ -1,7 +1,23 @@
 # Aircraft type reference data.
 #
-# Sources: manufacturer published specs (Airbus/Boeing), typical two/three-class
-# configurations, and published industry benchmarks for turnaround and utilisation.
+# Sources: manufacturer published specs (Airbus/Boeing) and published industry
+# benchmarks for turnaround and utilisation.
+#
+# `seats` and `cabins` are Air India's own layouts as listed in its published fleet
+# table (retrieved 2026-10): the three-class narrowbodies inherited from Vistara, the
+# retrofitted 787-8, the A350-900. They are deliberately NOT generic manufacturer
+# layouts -- an A321neo is 188 seats here, not the 220-plus of a single-class
+# low-cost operator. Where the airline has not announced a layout (A321XLR, A350-1000,
+# 777-9) the figure is an estimate and marked as one. Where a type flies in more than
+# one layout, the one covering most of the fleet on the planning date is used.
+#
+# `max_daily_util_h` is block hours a day -- utilisation as it is usually quoted.
+# `typical_sector_h` is the block time of the sector the type usually flies: about two
+# hours for the narrowbodies on domestic and regional routes, eight to fourteen for
+# the widebodies. Together with the turn time they give the hours a day an aircraft
+# is in operation, flying or being turned round, which is the capacity a round trip
+# (block time plus two turns) draws on. The sector lengths are stated assumptions --
+# replace them with the airline's own average stage by type.
 # Fuel burn figures are average cruise burn and are directional -- replace with
 # Air India's own ACARS/fuel-log derived figures before these drive real decisions.
 
@@ -10,11 +26,13 @@ types:
     name: Airbus A319-100
     body: narrow
     seats: 122
+    cabins: {business: 8, economy: 114}
     range_km: 6900
     cruise_kmh: 828
     fuel_burn_kgh: 2300
     min_turn_min: 35
     max_daily_util_h: 10.0
+    typical_sector_h: 2.0
     ownership_cost_per_day_usd: 8000
     crew_cost_per_block_hour_usd: 900
     generation: legacy
@@ -22,12 +40,14 @@ types:
   A320ceo:
     name: Airbus A320-200
     body: narrow
-    seats: 168
+    seats: 150
+    cabins: {business: 12, economy: 138}
     range_km: 6100
     cruise_kmh: 828
     fuel_burn_kgh: 2500
     min_turn_min: 40
     max_daily_util_h: 10.5
+    typical_sector_h: 2.2
     ownership_cost_per_day_usd: 9000
     crew_cost_per_block_hour_usd: 950
     generation: legacy
@@ -35,12 +55,14 @@ types:
   A320neo:
     name: Airbus A320neo
     body: narrow
-    seats: 180
+    seats: 164
+    cabins: {business: 8, premium_economy: 24, economy: 132}
     range_km: 6300
     cruise_kmh: 833
     fuel_burn_kgh: 2100
     min_turn_min: 40
     max_daily_util_h: 12.0
+    typical_sector_h: 2.2
     ownership_cost_per_day_usd: 11000
     crew_cost_per_block_hour_usd: 950
     generation: neo
@@ -48,12 +70,14 @@ types:
   A321ceo:
     name: Airbus A321-200
     body: narrow
-    seats: 200
+    seats: 182
+    cabins: {business: 12, economy: 170}
     range_km: 5900
     cruise_kmh: 828
     fuel_burn_kgh: 2900
     min_turn_min: 45
     max_daily_util_h: 10.5
+    typical_sector_h: 2.2
     ownership_cost_per_day_usd: 10000
     crew_cost_per_block_hour_usd: 1000
     generation: legacy
@@ -61,12 +85,14 @@ types:
   A321neo:
     name: Airbus A321neo
     body: narrow
-    seats: 222
+    seats: 188
+    cabins: {business: 12, premium_economy: 24, economy: 152}
     range_km: 7400
     cruise_kmh: 833
     fuel_burn_kgh: 2500
     min_turn_min: 45
     max_daily_util_h: 12.0
+    typical_sector_h: 2.4
     ownership_cost_per_day_usd: 13000
     crew_cost_per_block_hour_usd: 1000
     generation: neo
@@ -74,12 +100,14 @@ types:
   A321XLR:
     name: Airbus A321XLR
     body: narrow
-    seats: 195
+    seats: 180
+    cabins: {business: 12, premium_economy: 24, economy: 144}  # estimate -- layout not yet announced
     range_km: 8700
     cruise_kmh: 833
     fuel_burn_kgh: 2600
     min_turn_min: 50
     max_daily_util_h: 12.0
+    typical_sector_h: 6.0
     ownership_cost_per_day_usd: 15000
     crew_cost_per_block_hour_usd: 1050
     generation: neo
@@ -88,11 +116,13 @@ types:
     name: Airbus A350-900
     body: wide
     seats: 316
+    cabins: {business: 28, premium_economy: 24, economy: 264}
     range_km: 15000
     cruise_kmh: 903
     fuel_burn_kgh: 5800
     min_turn_min: 90
     max_daily_util_h: 15.0
+    typical_sector_h: 11.0
     ownership_cost_per_day_usd: 38000
     crew_cost_per_block_hour_usd: 2600
     generation: new_widebody
@@ -100,12 +130,14 @@ types:
   A350-1000:
     name: Airbus A350-1000
     body: wide
-    seats: 395
+    seats: 325
+    cabins: {first: 4, business: 40, premium_economy: 36, economy: 245}  # estimate -- layout not yet announced
     range_km: 16100
     cruise_kmh: 903
     fuel_burn_kgh: 6600
     min_turn_min: 100
     max_daily_util_h: 15.0
+    typical_sector_h: 11.0
     ownership_cost_per_day_usd: 45000
     crew_cost_per_block_hour_usd: 2900
     generation: new_widebody
@@ -114,11 +146,13 @@ types:
     name: Boeing 777-200LR
     body: wide
     seats: 238
+    cabins: {first: 8, business: 35, economy: 195}
     range_km: 15800
     cruise_kmh: 892
     fuel_burn_kgh: 7200
     min_turn_min: 90
     max_daily_util_h: 13.0
+    typical_sector_h: 14.0
     ownership_cost_per_day_usd: 26000
     crew_cost_per_block_hour_usd: 2700
     generation: legacy_widebody
@@ -127,11 +161,13 @@ types:
     name: Boeing 777-300ER
     body: wide
     seats: 342
+    cabins: {first: 4, business: 35, economy: 303}
     range_km: 13600
     cruise_kmh: 892
     fuel_burn_kgh: 7900
     min_turn_min: 100
     max_daily_util_h: 13.5
+    typical_sector_h: 12.0
     ownership_cost_per_day_usd: 30000
     crew_cost_per_block_hour_usd: 2900
     generation: legacy_widebody
@@ -140,11 +176,13 @@ types:
     name: Boeing 777-9
     body: wide
     seats: 395
+    cabins: {first: 4, business: 46, premium_economy: 45, economy: 300}  # estimate -- not yet certified
     range_km: 13500
     cruise_kmh: 902
     fuel_burn_kgh: 7100
     min_turn_min: 100
     max_daily_util_h: 15.0
+    typical_sector_h: 12.0
     ownership_cost_per_day_usd: 48000
     crew_cost_per_block_hour_usd: 2900
     generation: new_widebody
@@ -152,12 +190,14 @@ types:
   B787-8:
     name: Boeing 787-8
     body: wide
-    seats: 256
+    seats: 250
+    cabins: {business: 20, premium_economy: 25, economy: 205}
     range_km: 13600
     cruise_kmh: 903
     fuel_burn_kgh: 5200
     min_turn_min: 75
     max_daily_util_h: 14.0
+    typical_sector_h: 8.5
     ownership_cost_per_day_usd: 24000
     crew_cost_per_block_hour_usd: 2500
     generation: legacy_widebody
@@ -165,12 +205,14 @@ types:
   B787-9:
     name: Boeing 787-9
     body: wide
-    seats: 288
+    seats: 299
+    cabins: {business: 30, premium_economy: 21, economy: 248}
     range_km: 14100
     cruise_kmh: 903
     fuel_burn_kgh: 5600
     min_turn_min: 80
     max_daily_util_h: 15.0
+    typical_sector_h: 10.0
     ownership_cost_per_day_usd: 34000
     crew_cost_per_block_hour_usd: 2600
     generation: new_widebody
@@ -179,11 +221,13 @@ types:
     name: Boeing 737 MAX 8
     body: narrow
     seats: 189
+    cabins: {economy: 189}
     range_km: 6500
     cruise_kmh: 839
     fuel_burn_kgh: 2400
     min_turn_min: 40
     max_daily_util_h: 12.0
+    typical_sector_h: 2.2
     ownership_cost_per_day_usd: 11000
     crew_cost_per_block_hour_usd: 950
     generation: neo
@@ -192,11 +236,13 @@ types:
     name: Boeing 737 MAX 10
     body: narrow
     seats: 204
+    cabins: {economy: 204}
     range_km: 6100          # stretched fuselage trades range for capacity vs. the MAX 8
     cruise_kmh: 839
     fuel_burn_kgh: 2550
     min_turn_min: 45        # more seats to board/deplane than the MAX 8
     max_daily_util_h: 12.0
+    typical_sector_h: 2.2
     ownership_cost_per_day_usd: 12500
     crew_cost_per_block_hour_usd: 950   # same type rating as MAX 8, same crew cost
     generation: neo

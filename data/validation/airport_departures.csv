@@ -1,0 +1,18 @@
+# Air India's scheduled domestic departures a day at the six metros, from published
+# counts. Used to check the slot caps in airports.csv: the departures the model may
+# schedule on its domestic routes at Delhi and Mumbai must not exceed what the airline
+# actually flies there, and the gap is the airline's flying to stations outside the
+# model.
+#
+# 2024-02 rows are from schedules filed for sale for the third week of February 2024,
+# before Vistara merged into Air India (November 2024); they are the sum of the two
+# airlines. Domestic only -- no published total of the airline's international
+# departures by airport was found.
+iata,domestic_daily_departures,as_of,source,note
+DEL,180,2025-10,"Air India press note, 3 Oct 2025, on moving flights to Delhi Terminal 2","60 of 180 daily Air India domestic departures from Delhi move to T2"
+DEL,161.5,2024-02,"Network Thoughts, 'Six by Six', 24 Jan 2024",Air India 80.5 + Vistara 81
+BOM,128,2024-02,"Network Thoughts, 'Six by Six', 24 Jan 2024",Air India 65 + Vistara 63
+BLR,42,2024-02,"Network Thoughts, 'Six by Six', 24 Jan 2024",Air India 17 + Vistara 25
+HYD,25,2024-02,"Network Thoughts, 'Six by Six', 24 Jan 2024",Air India 11 + Vistara 14
+CCU,24,2024-02,"Network Thoughts, 'Six by Six', 24 Jan 2024",Air India 15 + Vistara 9
+MAA,23.5,2024-02,"Network Thoughts, 'Six by Six', 24 Jan 2024",Air India 15.5 + Vistara 8

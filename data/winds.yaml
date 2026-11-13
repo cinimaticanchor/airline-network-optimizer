@@ -1,0 +1,60 @@
+# Upper-wind climatology for anos.performance.winds.
+#
+# STATED ASSUMPTION / Tier 1 proxy: a parametric climatology of the zonal (west-to-
+# east) wind at jet cruise levels (~200-250 hPa), shaped to the well-documented
+# features of the general circulation as shown in standard reanalysis atlases -- the
+# winter subtropical jets near 30 degrees, the summer poleward shift, tropical
+# easterlies. It is NOT a reanalysis extract. Meridional wind is ignored (its
+# climatological mean is an order of magnitude smaller).
+#
+# It is checked, not just asserted: `anos performance --validate` compares the block
+# times it produces against published timetable block times in both directions
+# (data/validation/block_time_benchmarks.csv). Replace with route-specific
+# statistical winds from the airline's flight-planning system in Tier 2.
+
+latitudes: [-80, -70, -60, -50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80]
+
+# Zonal-mean zonal wind, m/s, positive from the west. Months between January and
+# July are blended on a cosine through the year.
+zonal_wind_ms:
+  january: [3, 8, 17, 27, 28, 20, 8, 0, -3, 6, 24, 40, 30, 18, 12, 8, 4]
+  july:    [6, 14, 24, 30, 33, 40, 22, 4, -6, -8, -3, 8, 20, 19, 12, 7, 3]
+
+# Regional departures from the zonal mean that matter to an India-centred network.
+# Each is tapered smoothly to zero at the edges of its box. `monthly_weight` is
+# Jan..Dec. A feature either scales the background wind (`multiplier`) or adds to it
+# (`offset_ms`).
+regional:
+  - name: East Asian winter jet
+    # The strongest jet on Earth, over China/Japan: why Delhi-Tokyo is about an hour
+    # and a half quicker than Tokyo-Delhi.
+    lat: [20, 44]
+    lon: [95, 170]
+    multiplier: 1.55
+    monthly_weight: [1.0, 1.0, 0.8, 0.5, 0.25, 0.1, 0.0, 0.1, 0.25, 0.5, 0.8, 1.0]
+
+  - name: South Asian winter subtropical jet
+    lat: [18, 38]
+    lon: [30, 95]
+    multiplier: 1.15
+    monthly_weight: [1.0, 1.0, 0.8, 0.5, 0.25, 0.1, 0.0, 0.1, 0.25, 0.5, 0.8, 1.0]
+
+  - name: Tropical Easterly Jet
+    # Monsoon-season easterlies aloft over the Arabian Sea, peninsular India and the
+    # Bay of Bengal.
+    lat: [0, 24]
+    lon: [30, 110]
+    offset_ms: -12
+    monthly_weight: [0.0, 0.0, 0.0, 0.0, 0.2, 0.8, 1.0, 1.0, 0.7, 0.2, 0.0, 0.0]
+
+  - name: North Atlantic storm track
+    lat: [38, 62]
+    lon: [-75, 5]
+    offset_ms: 9
+    monthly_weight: [1.0, 1.0, 0.8, 0.5, 0.3, 0.2, 0.2, 0.2, 0.3, 0.5, 0.8, 1.0]
+
+# Dispatch planning does not use the mean wind: a route must be flyable on most days,
+# not the average one. Payload capability is therefore checked against the mean
+# along-track wind made this much more adverse (roughly the 85th-percentile day).
+# Fuel cost and block time use the mean.
+reliability_headwind_ms: 8

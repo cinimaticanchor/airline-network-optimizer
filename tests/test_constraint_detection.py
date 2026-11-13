@@ -21,6 +21,7 @@ from anos.models import (
 )
 from anos.planning.constraint_detection import (
     detect_signals,
+    effective_utilisation,
     first_persistent_binding_year,
     is_slot_saturated,
 )
@@ -189,3 +190,64 @@ def test_fleet_utilisation_signal_fires_when_persistently_binding():
 def test_short_ladder_returns_no_signals():
     ladder = LadderResult(checkpoints=(_spill_ladder([0.5]).checkpoints[0],))
     assert detect_signals(ladder) == []
+
+
+# -- effective_utilisation: aircraft-hours come in whole round trips ----------------
+
+
+def _one_route_checkpoint(year: int, *, used: float, available: float) -> TrajectoryPoint:
+    """An A320neo fleet flying Delhi-Mumbai, a round trip of a little over five hours."""
+    flown = MarketPlan(
+        market_id="DEL-BOM",
+        frequencies={"A320neo": 5},
+        total_frequency=5,
+        seats_offered=820,
+        pax_carried=820.0,
+        demand_effective=820.0,
+        revenue_usd=0.0,
+        cost_usd=0.0,
+    )
+    return _checkpoint(
+        year,
+        market_plans=[flown],
+        markets=[_market("DEL-BOM", "DEL", "BOM")],
+        fleet_used={"A320neo": used},
+        fleet_available={"A320neo": available},
+    )
+
+
+def test_a_fleet_with_no_room_for_another_round_trip_is_full():
+    """26 of 30.7 hours used is 85% -- but the 4.7 left cannot hold a round trip that
+    takes 5.2, so there is nothing more this fleet can fly."""
+    checkpoint = _one_route_checkpoint(2027, used=26.0, available=30.7)
+    assert checkpoint.utilisation()["A320neo"] == pytest.approx(26.0 / 30.7)
+    assert effective_utilisation(checkpoint)["A320neo"] == 1.0
+
+
+def test_a_fleet_with_room_to_spare_is_counted_as_it_is():
+    checkpoint = _one_route_checkpoint(2027, used=26.0, available=60.0)
+    assert effective_utilisation(checkpoint)["A320neo"] == pytest.approx(26.0 / 60.0)
+
+
+def test_a_type_that_flies_nothing_is_not_called_full():
+    idle = _checkpoint(
+        2027,
+        market_plans=[_market_plan("DEL-BOM", total_frequency=0, demand_effective=10.0, pax_carried=0.0)],
+        markets=[_market("DEL-BOM", "DEL", "BOM")],
+        fleet_used={"A320neo": 0.0},
+        fleet_available={"A320neo": 3.0},
+    )
+    assert effective_utilisation(idle)["A320neo"] == 0.0
+
+
+def test_a_small_full_fleet_raises_a_fleet_signal():
+    """The case that slipped through: two checkpoints at 85%, each with no room for
+    another rotation, is a persistent shortage."""
+    ladder = LadderResult(
+        checkpoints=tuple(
+            _one_route_checkpoint(year, used=26.0, available=30.7) for year in (2027, 2028)
+        )
+    )
+    signals = [s for s in detect_signals(ladder) if s.signal_type == "fleet_utilisation"]
+    assert [s.subject for s in signals] == ["A320neo"]
+    assert signals[0].first_binding_year == 2027

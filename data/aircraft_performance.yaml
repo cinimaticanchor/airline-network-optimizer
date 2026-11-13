@@ -1,0 +1,220 @@
+# Mission-performance reference data (anos.performance).
+#
+# Tier 1 public-source proxy. Masses and design-range points are manufacturer
+# published figures (Airbus/Boeing airport-planning documents and type pages, EASA
+# type-certificate data sheets, as summarised on the manufacturers' sites and
+# Wikipedia; researched 2026-10). Replace with Air India's own weight-and-balance
+# manuals and fuel-log-derived burn in Tier 2 -- the model's structure does not change.
+#
+# HOW THE NUMBERS ARE USED. Each type gets ONE fitted number, its cruise "range
+# factor" K = V x (L/D) / TSFC, solved so that the Breguet mission model reproduces
+# the type's published design-range point (`design_point`) exactly. Nothing else is
+# fitted per type. That fit is then checked out-of-sample against the published
+# fuel-burn figures in data/validation/fuel_burn_benchmarks.csv -- see
+# `anos performance --validate`.
+#
+# `design_point` describes the brochure aircraft (OEM-spec empty weight, OEM passenger
+# weight, the tank and take-off-weight option the published range assumes). The
+# top-level masses describe the aircraft the airline operates. They differ on purpose:
+# e.g. the A321neo's 7,400 km figure is the three-auxiliary-tank "LR" at 97 t, while
+# the aircraft modelled in the fleet has standard tanks at 93.5 t.
+
+fuel_density_kg_per_l: 0.803
+
+mission:
+  # Fuel burned on take-off and climb beyond what cruising the same distance would
+  # burn, net of the descent saving -- as a fraction of take-off weight.
+  climb_penalty_fraction: 0.012
+  # Reserves carried to destination: contingency (share of trip fuel), diversion to
+  # an alternate, and a final hold. The standard international planning policy.
+  contingency_fraction: 0.05
+  alternate_km: 370
+  hold_minutes: 30
+  # In-service burn over brochure: non-optimal flight levels, ATC vectoring, APU.
+  # One network-wide scalar, set so the model's mean residual against the published
+  # fuel-burn benchmarks is centred (brochure calibration alone runs ~3-4% light).
+  # This is NOT age-related deterioration -- that is anos.costs.engine_degradation.
+  in_service_fuel_factor: 1.03
+  # Airline operating empty weight over the OEM-specification figure: catering,
+  # crew, galley and IFE fit, potable water.
+  airline_oew_factor: 1.02
+  # Standard planning mass of one passenger with baggage (ICAO), used for payload.
+  pax_weight_kg: 100
+  # Ground-idle fuel flow, kg per taxi minute = coefficient x (MTOW in tonnes)^exponent.
+  # Reproduces typical published taxi burn across the size range: about 11 kg/min for
+  # an A320, 30 for an A350-900, 35 for a 777-300ER.
+  taxi_fuel: {coefficient: 0.43, exponent: 0.75}
+  # A sector is flyable nonstop by a type only if it can lift at least this share of
+  # its full passenger load in the limiting direction and season. Above the floor
+  # the type stays eligible with seats blocked, and the optimiser weighs the lost
+  # revenue itself -- which is what an airline does (Air India flies Delhi-New York
+  # nonstop payload-restricted while Pakistani airspace is closed). Below it the
+  # route is a different operation (a technical stop), not a payload restriction.
+  min_pax_load_fraction: 0.70
+  # Track distance flown beyond the great circle (ICAO Carbon Emissions Calculator
+  # methodology): departure/arrival routing and airway structure.
+  route_extension_km:
+    - {up_to_km: 550, add_km: 50}
+    - {up_to_km: 5500, add_km: 100}
+    - {up_to_km: 1.0e9, add_km: 125}
+
+# Technical stops: landing part-way to refuel, with no passengers joining or leaving.
+# When a sector cannot be flown nonstop with a commercial load, a stop turns one
+# impossible mission into two possible ones, at the price of a landing, an hour or
+# so on the ground, and a fresh crew. Air India has operated its Delhi-North America
+# 777 flights through Vienna and Copenhagen while Pakistani airspace is closed.
+technical_stops:
+  # Where a stop may be made. Both are documented Air India technical-stop points.
+  airports: [VIE, CPH]
+  # Only considered where the direction cannot be flown nonstop at all, on long
+  # sectors, by widebodies -- a routine practice for exactly that case, not a way to
+  # put a narrowbody on a route it was never meant for.
+  min_great_circle_km: 9000
+  widebody_only: true
+  ground_minutes: 75
+  # STATED ASSUMPTION: the two sectors together exceed one crew's duty limit, so a
+  # crew is positioned at the stop. Hotel, allowances and positioning per stop.
+  crew_change_cost_usd: 6000
+
+block_time:
+  # Published block times are not the average flight: airlines schedule to roughly
+  # the 70th-80th percentile of what a sector actually takes, so that most flights
+  # arrive on time. Applied to airborne time for everything that consumes schedule
+  # (fleet hours, crew), never to fuel. Set against the published timetable times
+  # in data/validation/block_time_benchmarks.csv.
+  schedule_padding_factor: 1.05
+  # Minutes lost to climb, descent and approach speeds relative to cruising the
+  # same distance.
+  climb_descent_penalty_min: {narrow: 9, wide: 11}
+  # Ground taxi. `default` applies anywhere not listed.
+  taxi_out_min: {default: 14, DEL: 22, BOM: 24, BLR: 18, LHR: 24, JFK: 30, EWR: 26,
+                 ORD: 24, SFO: 22, CDG: 22, FRA: 20, AMS: 20, DXB: 22, SIN: 18,
+                 HKG: 20, NRT: 20, HND: 20, SYD: 18, YYZ: 20, IAD: 20}
+  taxi_in_min: {default: 7, DEL: 10, BOM: 9, LHR: 10, JFK: 12, EWR: 10, ORD: 12,
+                CDG: 11, FRA: 10, AMS: 12, DXB: 10}
+
+types:
+  A319:
+    mtow_kg: 75500
+    mzfw_kg: 58500
+    oew_kg: 40800
+    fuel_capacity_l: 24210
+    design_point: {range_km: 6950, pax: 124, pax_weight_kg: 95}
+
+  A320ceo:
+    mtow_kg: 78000
+    mzfw_kg: 62500
+    oew_kg: 42600
+    fuel_capacity_l: 24210
+    design_point: {range_km: 6200, pax: 150, pax_weight_kg: 95}
+
+  A320neo:
+    mtow_kg: 79000
+    mzfw_kg: 64300
+    oew_kg: 44300
+    fuel_capacity_l: 23740
+    design_point: {range_km: 6300, pax: 165, pax_weight_kg: 95}
+
+  A321ceo:
+    mtow_kg: 93500
+    mzfw_kg: 73800
+    oew_kg: 48500
+    fuel_capacity_l: 24050
+    # The published A321 range does not state its auxiliary-tank fit, so it cannot
+    # anchor a calibration. Same wing and engine generation as the A320ceo.
+    range_factor_from: A320ceo
+
+  A321neo:
+    # Standard-tank aircraft, as assumed for the fleet. STATED ASSUMPTION: Air India
+    # does not publish its A321neo auxiliary-tank fit.
+    mtow_kg: 93500
+    mzfw_kg: 75600
+    oew_kg: 50100
+    fuel_capacity_l: 23580
+    # Calibrated on the A321LR point, which is internally consistent to the tonne:
+    # 51.0 t empty with three ACTs + 206 pax + 32,943 L of fuel = 97.0 t.
+    design_point:
+      range_km: 7400
+      pax: 206
+      pax_weight_kg: 95
+      mtow_kg: 97000
+      oew_kg: 51000
+      fuel_capacity_l: 32943
+
+  A321XLR:
+    mtow_kg: 101000
+    mzfw_kg: 77300          # estimate -- not published at type level
+    oew_kg: 53200           # estimate: A321neo plus rear centre tank and structure
+    fuel_capacity_l: 36480  # standard wing/centre 23,580 L + 12,900 L rear centre tank
+    # Same wing and engines as the A321neo, so it inherits that calibration rather
+    # than being fitted to its own 8,700 km brochure figure -- which the physics
+    # below does not reproduce (it gives roughly 8,000 km at 195 passengers), in
+    # line with operators' published experience that the certified aircraft falls
+    # short of the launch claim.
+    range_factor_from: A321neo
+
+  A350-900:
+    mtow_kg: 280000
+    mzfw_kg: 195700
+    oew_kg: 142400
+    fuel_capacity_l: 141000
+    design_point: {range_km: 15000, pax: 315, pax_weight_kg: 95}
+
+  A350-1000:
+    mtow_kg: 316000
+    mzfw_kg: 223000
+    oew_kg: 155000
+    fuel_capacity_l: 159000
+    # The 16,100 km (8,700 nmi) figure is the 319 t take-off weight option.
+    design_point: {range_km: 16100, pax: 366, pax_weight_kg: 95, mtow_kg: 319000}
+
+  B777-200LR:
+    mtow_kg: 347452
+    mzfw_kg: 209106
+    oew_kg: 145150
+    fuel_capacity_l: 181283
+    design_point: {range_km: 15843, pax: 317, pax_weight_kg: 95.25}
+
+  B777-300ER:
+    mtow_kg: 351533
+    mzfw_kg: 237683
+    oew_kg: 167829
+    fuel_capacity_l: 181283
+    design_point: {range_km: 13649, pax: 396, pax_weight_kg: 95.25}
+
+  B777-9:
+    mtow_kg: 351534
+    mzfw_kg: 255000         # estimate -- not yet certified
+    oew_kg: 181400          # estimate -- Boeing has not published an OEW
+    fuel_capacity_l: 197977
+    design_point: {range_km: 13500, pax: 426, pax_weight_kg: 95.25}
+
+  B787-8:
+    mtow_kg: 227930
+    mzfw_kg: 161025
+    oew_kg: 119950
+    fuel_capacity_l: 126206
+    design_point: {range_km: 13530, pax: 248, pax_weight_kg: 95.25}
+
+  B787-9:
+    mtow_kg: 254011
+    mzfw_kg: 181437
+    oew_kg: 128850
+    fuel_capacity_l: 126372
+    design_point: {range_km: 14010, pax: 296, pax_weight_kg: 95.25}
+
+  B737MAX8:
+    mtow_kg: 82191
+    mzfw_kg: 65952
+    oew_kg: 45070
+    fuel_capacity_l: 25817
+    design_point: {range_km: 6570, pax: 162, pax_weight_kg: 95.25}
+
+  B737MAX10:
+    mtow_kg: 89765
+    mzfw_kg: 74000          # estimate -- not yet certified
+    oew_kg: 49900           # estimate -- not yet certified
+    fuel_capacity_l: 25817
+    # Published sources span 3,100-3,300 nmi depending on auxiliary-tank fit; the
+    # lower, no-auxiliary-tank figure is used.
+    design_point: {range_km: 5740, pax: 188, pax_weight_kg: 95.25}

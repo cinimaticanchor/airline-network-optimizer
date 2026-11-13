@@ -90,7 +90,7 @@ from datetime import date
 from ortools.sat.python import cp_model
 
 from anos.config import Params, load_params
-from anos.costs.economics import build_economics
+from anos.costs.economics import build_economics, build_performance_model
 from anos.data.fleet_timeline import daily_aircraft_hours, fleet_on
 from anos.data.loaders import (
     load_aircraft_types,
@@ -130,6 +130,10 @@ def solve_network_timespace(
     fast_turn: bool = False,
     n_buckets_override: int | None = None,
     build_tail_rotations: bool = False,
+    mission_performance: bool = False,
+    airspace_closures: list[str] | None = None,
+    fixed_ownership: bool = False,
+    calibrated_costs: bool = False,
 ) -> NetworkPlan:
     """Solve fleet assignment with real time-space flow-balance for `timespace_types`.
 
@@ -146,6 +150,13 @@ def solve_network_timespace(
             rotations (`anos.optimize.tail_routing`), populating
             `NetworkPlan.tail_rotations`. Default off -- pure post-processing on an
             already-solved plan, so it costs nothing when unused.
+        mission_performance: build the flight arcs on `anos.performance` (routed,
+            wind-adjusted block times; payload-limited eligibility and seats) rather
+            than the flat range/burn shortcuts. Default off.
+        airspace_closures: closure codes to route around; `None` uses the defaults
+            in data/airspace.yaml. Only used with `mission_performance`.
+        fixed_ownership, calibrated_costs: the same cost-treatment switches as
+            `solve_network`. Default off.
         (all other args match `anos.optimize.fleet_assignment.solve_network`.)
 
     Raises:
@@ -164,8 +175,12 @@ def solve_network_timespace(
 
     types = load_aircraft_types()
     ports = load_airports()
-    economics = build_economics(mkts, params=par, fast_turn=fast_turn)
-    hours_available = daily_aircraft_hours(snapshot)
+    performance = build_performance_model(airspace_closures) if mission_performance else None
+    economics = build_economics(
+        mkts, params=par, fast_turn=fast_turn, performance=performance, month=season_month,
+        fixed_ownership=fixed_ownership, calibrated_costs=calibrated_costs,
+    )
+    hours_available = daily_aircraft_hours(snapshot, par)
 
     problems = _preflight(mkts, economics)
     if problems:
@@ -400,7 +415,7 @@ def solve_network_timespace(
             "for this fleet and this set of service floors"
         )
 
-    return _extract_timespace_plan(
+    plan = _extract_timespace_plan(
         solver=solver,
         status=solver.StatusName(status),
         elapsed=elapsed,
@@ -421,6 +436,17 @@ def solve_network_timespace(
         buckets=buckets,
         build_tail_rotations=build_tail_rotations,
     )
+    if performance is not None:
+        plan.mission_performance = True
+        plan.airspace_closures = tuple(sorted(performance.closures))
+    plan.fixed_ownership = fixed_ownership
+    plan.calibrated_costs = calibrated_costs
+    plan.fleet_ownership_usd_per_day = sum(
+        count * types[code].ownership_cost_per_day_usd
+        for code, count in snapshot.nominal.items()
+        if code in types
+    )
+    return plan
 
 
 def _extract_timespace_plan(
