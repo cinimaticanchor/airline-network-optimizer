@@ -155,7 +155,7 @@ def test_a_starting_point_a_hair_outside_its_bounds_is_accepted():
     assert first is not None
 
     nudged = dict(first.values)
-    flow = next(v for v in prog.flows.values() if v.lower_bound == 0.0)
+    flow = next(v for v in prog.flows[0].values() if v.lower_bound == 0.0)
     trips = next(iter(prog.units.values()))
     nudged[flow] = -1e-6
     nudged[trips] = first.values[trips] + 1e-7

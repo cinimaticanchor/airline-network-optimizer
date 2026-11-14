@@ -38,10 +38,34 @@ It works in three steps.
 The result is run twice: once on the demand predicted, and once with new routes
 assumed to win only `ramp_up` of it, as a new route does in its first year. Routes
 opened in both are the ones to trust.
+
+4. **Deciding under the uncertainty, not after it.** With `scenarios` set, the
+   gravity model's posterior is sampled: each scenario is one draw of the whole
+   coefficient vector plus each route's own scatter, so routes sharing an airport
+   rise and fall together. The fleet is then decided once to do well across all
+   the scenarios (`anos.optimize.fleet_decision`, two-stage), optionally weighting
+   the worst fifth of them (`risk_aversion`). Every plan -- made on the point
+   forecast, on the haircut, or across the scenarios -- is then scored on a second,
+   independent set of scenarios that no plan was made on, so the gain from deciding
+   under uncertainty is measured out of sample rather than assumed, and each new
+   route gets the probability that it covers its cost.
+
+5. **The exact expected value, with no scenarios at all.** Sampled scenarios carry
+   their own error: with a handful of draws the solver keeps the routes that drew
+   high and drops those that drew low, and the plan does worse on fresh scenarios
+   than one made on the plain forecast. But with connections off, each route's
+   passengers depend only on its own seats and demand, so a plan's expected
+   contribution is the sum of each route's expected contribution, and that depends
+   only on the route's own forecast distribution. Correlation between routes does
+   not enter. So the expected-value problem is solved exactly at the size of the
+   ordinary model: each new route's demand is its forecast mean, and its spill
+   curve integrates over its own predictive spread as well as day-to-day variation
+   (`anos.forecast.spill.expected_carried_uncertain`).
 """
 
 from __future__ import annotations
 
+import copy
 import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -49,6 +73,7 @@ from datetime import date
 
 import numpy as np
 
+from anos.config import Params, load_params
 from anos.data.loaders import COORDINATED_HUBS, load_airports, load_markets
 from anos.models import Airport, Market, NetworkPlan, great_circle_km
 from anos.optimize.fleet_assignment import solve_network
@@ -69,7 +94,17 @@ def _distance(a: Airport, b: Airport) -> float:
 
 @dataclass(frozen=True)
 class GravityModel:
-    """Demand and fare for any pair of airports, fitted to the existing markets."""
+    """Demand and fare for any pair of airports, fitted to the existing markets.
+
+    The fit is also a posterior. Ridge regression is the Gaussian prior
+    `effect ~ N(0, sigma^2 / shrinkage)` on the airport effects, so the coefficients
+    have a closed-form posterior `N(coefficients, covariance)` and a new route's
+    log demand a predictive distribution: its mean, plus parameter uncertainty
+    (large for an airport the data has barely seen), plus the residual scatter.
+    `sample_multipliers` draws whole coefficient vectors, so the demand of two routes
+    that share an airport moves together -- if Guwahati turns out weaker than the
+    data suggests, every Guwahati route is weaker in the same scenario.
+    """
 
     intercept: float
     distance_elasticity: float  # b: the change in log demand per unit of log distance
@@ -80,6 +115,10 @@ class GravityModel:
     loo_log_error: float  # root-mean-square error of log demand, each market left out
     fare_coefficients: tuple[float, float, float]  # constant, log distance, international
     fare_log_error: float
+    coefficients: np.ndarray = field(default_factory=lambda: np.zeros(0), repr=False)
+    covariance: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)), repr=False)
+    columns: dict[str, int] = field(default_factory=dict, repr=False)
+    residual_sd: float = 0.0  # scatter of log demand around the fitted mean
 
     @property
     def typical_error_factor(self) -> float:
@@ -99,6 +138,44 @@ class GravityModel:
     def fare(self, distance_km: float, international: bool) -> float:
         a, b, c = self.fare_coefficients
         return math.exp(a + b * math.log(distance_km) + c * float(international))
+
+    def design_row(self, origin: str, destination: str, distance_km: float, international: bool) -> np.ndarray:
+        row = np.zeros(len(self.coefficients))
+        row[0], row[1], row[2] = 1.0, math.log(distance_km), float(international)
+        for code in (origin, destination):
+            if code in self.columns:
+                row[self.columns[code]] = 1.0
+        return row
+
+    def predictive_sd(self, origin: str, destination: str, distance_km: float, international: bool) -> float:
+        """Standard deviation of a new route's log demand: parameter uncertainty plus
+        residual scatter. Wider for an airport the data has seen once than for Delhi."""
+        x = self.design_row(origin, destination, distance_km, international)
+        return math.sqrt(self.residual_sd**2 + float(x @ self.covariance @ x))
+
+    def sample_multipliers(
+        self, routes: list[Market], airports: dict[str, Airport], n: int, *, seed: int = 0
+    ) -> list[tuple[float, dict[str, float]]]:
+        """`n` equally likely demand scenarios for `routes`: each a draw of the whole
+        coefficient vector from the posterior plus each route's own residual, as a
+        multiplier on the route's point prediction (the posterior median)."""
+        rng = np.random.default_rng(seed)
+        rows = np.array(
+            [
+                self.design_row(
+                    m.origin, m.destination, _distance(airports[m.origin], airports[m.destination]),
+                    not (airports[m.origin].is_domestic and airports[m.destination].is_domestic),
+                )
+                for m in routes
+            ]
+        )
+        draws = rng.multivariate_normal(self.coefficients, self.covariance, size=n)
+        noise = rng.normal(0.0, self.residual_sd, size=(n, len(routes)))
+        shifts = (draws - self.coefficients) @ rows.T + noise  # n x routes, in log demand
+        return [
+            (1.0 / n, {m.market_id: float(math.exp(shift)) for m, shift in zip(routes, shifts[k], strict=True)})
+            for k in range(n)
+        ]
 
 
 def _ridge(x: np.ndarray, y: np.ndarray, penalty: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -139,6 +216,12 @@ def fit_gravity(markets: list[Market], airports: dict[str, Airport]) -> GravityM
             best = (score, lam, coef, residual)
     score, lam, coef, residual = best
     r2 = 1.0 - float(np.sum(residual**2) / np.sum((y - y.mean()) ** 2))
+    penalty = np.array([0.0, 0.0, 0.0] + [lam] * len(codes))
+    _, hat = _ridge(x, y, penalty)
+    # Residual variance with the degrees of freedom the fit used up, and the
+    # posterior covariance of the coefficients under the ridge prior.
+    residual_var = float(np.sum(residual**2) / max(len(y) - np.sum(hat), 1.0))
+    covariance = residual_var * np.linalg.inv(x.T @ x + np.diag(penalty))
 
     # Fare: log fare on log distance and whether the sector is international.
     xf = x[:, :3]
@@ -156,6 +239,10 @@ def fit_gravity(markets: list[Market], airports: dict[str, Airport]) -> GravityM
         loo_log_error=score,
         fare_coefficients=(float(fare_coef[0]), float(fare_coef[1]), float(fare_coef[2])),
         fare_log_error=float(np.sqrt(np.mean(fare_loo**2))),
+        coefficients=coef,
+        covariance=covariance,
+        columns=column,
+        residual_sd=math.sqrt(residual_var),
     )
 
 
@@ -255,6 +342,28 @@ class NewRoute:
     contribution_usd: float  # a day
 
 
+@dataclass(frozen=True)
+class Scored:
+    """A plan judged on a common set of demand scenarios."""
+
+    label: str
+    expected_result: float  # operating result a day, probability-weighted
+    worst_fifth: float  # mean operating result over the worst 20% of scenarios
+    chance_better_than_today: float  # share of scenarios beating today's plan
+    markets_served: int
+    results: tuple[float, ...] = ()  # operating result in each scoring scenario
+
+    def against(self, other: Scored) -> tuple[float, float]:
+        """`(mean, standard error)` of this plan's result less `other`'s, scenario by
+        scenario. Both were scored on the same scenarios, so the comparison is paired
+        and the error is that of the difference, not of either plan."""
+        diffs = [a - b for a, b in zip(self.results, other.results, strict=True)]
+        n = len(diffs)
+        mean = sum(diffs) / n
+        var = sum((d - mean) ** 2 for d in diffs) / max(n - 1, 1)
+        return mean, math.sqrt(var / n)
+
+
 @dataclass
 class Development:
     """The network before and after using the idle fleet."""
@@ -268,6 +377,16 @@ class Development:
     new_routes: list[NewRoute] = field(default_factory=list)
     robust: set[str] = field(default_factory=set)  # opened in both runs
     added_frequency: list[tuple[str, float, float]] = field(default_factory=list)  # (market, before, after) daily
+    # With scenarios: the plan decided across them, how every plan scores on them,
+    # and for each new route in the stochastic plan the chance it covers its cost.
+    scenario_count: int = 0
+    evaluation_count: int = 0  # fresh scenarios the plans are scored on
+    risk_aversion: float = 0.0
+    stochastic: NetworkPlan | None = None  # decided across sampled scenarios
+    expected: NetworkPlan | None = None  # decided on the exact expected value
+    scored: list[Scored] = field(default_factory=list)
+    route_confidence: dict[str, float] = field(default_factory=dict)
+    stochastic_routes: list[NewRoute] = field(default_factory=list)
 
     def utilisation(self, plan: NetworkPlan) -> dict[str, float]:
         return {
@@ -283,6 +402,42 @@ class Development:
         }
 
 
+def _new_routes(plan: NetworkPlan, by_id: dict[str, Market]) -> list[NewRoute]:
+    out = []
+    for mp in plan.market_plans:
+        if mp.market_id not in by_id or mp.total_frequency <= 0:
+            continue
+        c = by_id[mp.market_id]
+        out.append(
+            NewRoute(
+                market_id=mp.market_id,
+                weekly={code: round(n * DAYS) for code, n in sorted(mp.frequencies.items()) if n > 0},
+                predicted_demand=c.base_daily_demand,
+                fare_usd=c.avg_fare_usd,
+                load_factor=mp.load_factor,
+                contribution_usd=mp.revenue_usd - mp.cost_usd,
+            )
+        )
+    return sorted(out, key=lambda r: -r.contribution_usd)
+
+
+def _score(label: str, plan: NetworkPlan, scored: NetworkPlan, today: float) -> Scored:
+    """A plan's operating result across the scenarios it was scored on."""
+    ownership = scored.fleet_ownership_usd_per_day
+    results = sorted(c - ownership for c in scored.scenario_contribution_usd)
+    probabilities = scored.scenario_probabilities
+    expected = sum(p * (c - ownership) for p, c in zip(probabilities, scored.scenario_contribution_usd, strict=True))
+    tail = max(1, round(0.2 * len(results)))
+    return Scored(
+        label=label,
+        expected_result=expected,
+        worst_fifth=sum(results[:tail]) / tail,
+        chance_better_than_today=sum(1 for r in results if r > today) / len(results),
+        markets_served=plan.markets_served(),
+        results=tuple(c - ownership for c in scored.scenario_contribution_usd),
+    )
+
+
 def develop_routes(
     target: date,
     *,
@@ -291,11 +446,20 @@ def develop_routes(
     min_daily_demand: float = 80.0,
     limit: int = 120,
     markets: list[Market] | None = None,
+    scenarios: int = 0,
+    risk_aversion: float = 0.0,
+    seed: int = 0,
+    expected_value: bool = False,
+    evaluation: int | None = None,
 ) -> Development:
     """Solve the network as it is, then again with new routes on offer and every
     existing route held at its planned frequency or above. `model` is the
     `solve_network` model flags (the command line's defaults). The gravity model is
-    always fitted to the full reference set; `markets` narrows the network solved."""
+    always fitted to the full reference set; `markets` narrows the network solved.
+    With `scenarios` > 0 the fleet is also decided across that many sampled demand
+    scenarios; with `expected_value` it is decided on the exact expected value
+    (step 5 above). Either way every plan is then scored on `evaluation` fresh
+    scenarios (default: twice `scenarios`, at least 30)."""
     airports = load_airports()
     reference = load_markets()
     markets = markets if markets is not None else reference
@@ -307,10 +471,13 @@ def develop_routes(
     base = solve_network(target, markets=markets, **model)
     held = held_at(markets, base)
     grown = solve_network(target, markets=held + candidates, **model)
+    # Both later solves start from the plan made on the point forecast: it is
+    # feasible for each, so neither can come back worse than it.
     cautious = solve_network(
         target,
         markets=held
         + [replace(c, base_daily_demand=c.base_daily_demand * ramp_up) for c in candidates],
+        start_weekly_trips=grown.weekly_trips(),
         **model,
     )
 
@@ -318,22 +485,66 @@ def develop_routes(
     opened_cautiously = {
         mp.market_id for mp in cautious.market_plans if mp.market_id in by_id and mp.total_frequency > 0
     }
-    new_routes = []
-    for mp in grown.market_plans:
-        if mp.market_id not in by_id or mp.total_frequency <= 0:
-            continue
-        c = by_id[mp.market_id]
-        new_routes.append(
-            NewRoute(
-                market_id=mp.market_id,
-                weekly={code: round(n * DAYS) for code, n in sorted(mp.frequencies.items()) if n > 0},
-                predicted_demand=c.base_daily_demand,
-                fare_usd=c.avg_fare_usd,
-                load_factor=mp.load_factor,
-                contribution_usd=mp.revenue_usd - mp.cost_usd,
+    new_routes = _new_routes(grown, by_id)
+
+    stochastic = None
+    scored: list[Scored] = []
+    confidence: dict[str, float] = {}
+    stochastic_routes: list[NewRoute] = []
+    expected = None
+    deciding = scenarios > 0 or expected_value
+    if evaluation is None:
+        evaluation = max(2 * scenarios, 30) if deciding else 0
+    if deciding:
+        # Scored out of sample: scenarios no plan was made on.
+        fresh = gravity.sample_multipliers(candidates, airports, evaluation, seed=seed + 1)
+        offered = held + candidates
+    if expected_value:
+        spread = {}
+        for c in candidates:
+            o, d = airports[c.origin], airports[c.destination]
+            spread[c.market_id] = gravity.predictive_sd(
+                c.origin, c.destination, _distance(o, d), not (o.is_domestic and d.is_domestic)
             )
+        at_mean = [
+            replace(c, base_daily_demand=c.base_daily_demand * math.exp(0.5 * spread[c.market_id] ** 2))
+            for c in candidates
+        ]
+        expected = solve_network(
+            target, markets=held + at_mean, forecast_sd=spread,
+            start_weekly_trips=grown.weekly_trips(), **model,
         )
-    new_routes.sort(key=lambda r: -r.contribution_usd)
+    if scenarios > 0:
+        draws = gravity.sample_multipliers(candidates, airports, scenarios, seed=seed)
+        # A programme `scenarios` times the size gets a budget to match.
+        raw = copy.deepcopy(load_params().raw)
+        raw["solver"]["max_seconds"] = min(
+            float(raw["solver"]["max_seconds"]) * max(1.0, scenarios / 4.0), 1800.0
+        )
+        stochastic = solve_network(
+            target, markets=offered, demand_scenarios=draws, risk_aversion=risk_aversion,
+            start_weekly_trips=grown.weekly_trips(), params=Params(raw=raw), **model,
+        )
+    recommended = expected if expected is not None else stochastic
+    if deciding:
+        stochastic_routes = _new_routes(recommended, by_id)
+        today = base.operating_result_usd
+        plans = [("on the point forecast", grown), (f"on {ramp_up:.0%} of the forecast", cautious)]
+        if stochastic is not None:
+            plans.append((f"across {scenarios} sampled scenarios", stochastic))
+        if expected is not None:
+            plans.append(("on the exact expected value", expected))
+        for label, plan in plans:
+            judged = solve_network(
+                target, markets=offered, demand_scenarios=fresh,
+                fixed_weekly_trips=plan.weekly_trips(), **model,
+            )
+            scored.append(_score(label, plan, judged, today))
+            if plan is recommended:
+                opened = {r.market_id for r in stochastic_routes}
+                for mid, series in judged.market_scenario_contribution_usd.items():
+                    if mid in opened:
+                        confidence[mid] = sum(1 for v in series if v > 0) / len(series)
 
     before = {mp.market_id: mp.total_frequency for mp in base.market_plans}
     added = [
@@ -353,6 +564,14 @@ def develop_routes(
         new_routes=new_routes,
         robust={r.market_id for r in new_routes} & opened_cautiously,
         added_frequency=added,
+        scenario_count=scenarios,
+        evaluation_count=evaluation,
+        risk_aversion=risk_aversion,
+        stochastic=stochastic,
+        expected=expected,
+        scored=scored,
+        route_confidence=confidence,
+        stochastic_routes=stochastic_routes,
     )
 
 
@@ -410,6 +629,40 @@ def render_development(dev: Development, marginal: list[tuple[str, float, float]
             f"  {r.market_id:<9}{mix:<34}{r.predicted_demand:>6.0f} pax/day  ${r.fare_usd:>5,.0f}"
             f"  LF {r.load_factor:>4.0%}  {_m(r.contribution_usd):>8}  {flag}"
         )
+
+    if dev.scored:
+        lines += [
+            "",
+            f"Every plan scored on {dev.evaluation_count} demand scenarios drawn from the gravity"
+            " model's posterior",
+            "  (routes sharing an airport rise and fall together; no plan was made on these)",
+            f"  {'plan made':<30}{'expected result':>16}{'worst fifth':>13}{'beats today':>13}{'markets':>9}",
+        ]
+        for row in dev.scored:
+            lines.append(
+                f"  {row.label:<30}{_m(row.expected_result):>16}{_m(row.worst_fifth):>13}"
+                f"{row.chance_better_than_today:>13.0%}{row.markets_served:>9}"
+            )
+        point = dev.scored[0]
+        for row in dev.scored[1:]:
+            mean, se = row.against(point)
+            lines.append(
+                f"  deciding {row.label} instead of on the point forecast:"
+                f" {_m(mean)} a day expected (standard error {_m(se)}),"
+                f" {_m(row.worst_fifth - point.worst_fifth)} in the worst fifth"
+            )
+        which = "the exact expected value" if dev.expected is not None else "the sampled scenarios"
+        lines += [
+            "",
+            f"New routes in the plan decided on {which}: {len(dev.stochastic_routes)}"
+            "  (confidence = share of the scoring scenarios in which the route covers its cost)",
+        ]
+        for r in dev.stochastic_routes:
+            mix = "  ".join(f"{code} {n}/wk" for code, n in r.weekly.items())
+            lines.append(
+                f"  {r.market_id:<9}{mix:<34}{r.predicted_demand:>6.0f} pax/day  {_m(r.contribution_usd):>8}"
+                f"  confidence {dev.route_confidence.get(r.market_id, 0.0):>4.0%}"
+            )
 
     lines += ["", f"Existing routes given more frequency: {len(dev.added_frequency)}"]
     for market_id, was, now in dev.added_frequency[:12]:

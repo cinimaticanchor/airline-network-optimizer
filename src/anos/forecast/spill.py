@@ -101,3 +101,47 @@ def interpolated_carried(
         0.0,
         min(a + b * capacity for a, b in spill_chords(mean, cv, relative_breakpoints)),
     )
+
+
+# Capacity breakpoints wide enough for a forecast that may be out by a factor of two
+# or more: carriage keeps rising well past the forecast mean.
+UNCERTAIN_BREAKPOINTS = (0.0, 0.2, 0.4, 0.6, 0.75, 0.9, 1.0, 1.1, 1.25, 1.45, 1.75, 2.2, 3.0, 4.5)
+
+
+def expected_carried_uncertain(
+    mean: float, cv: float, forecast_sd: float, capacity: float, *, nodes: int = 24
+) -> float:
+    """Expected passengers carried when the forecast itself is uncertain.
+
+    Mean demand is `mean * xi`, with `xi` lognormal, `E[xi] = 1` and log-scale
+    standard deviation `forecast_sd` -- the gravity model's predictive spread for
+    the route. On each day, demand then scatters around that with `cv`, as in
+    `expected_carried`. The expectation over `xi` is taken by Gauss-Hermite
+    quadrature. Averaging concave functions of capacity keeps the result concave,
+    so its chords bound it exactly as `spill_chords` does.
+    """
+    if forecast_sd <= 0.0:
+        return expected_carried(mean, cv, capacity)
+    import numpy as np
+
+    nodes_x, weights = np.polynomial.hermite_e.hermegauss(nodes)
+    weights = weights / weights.sum()
+    total = 0.0
+    for x, w in zip(nodes_x, weights, strict=True):
+        factor = math.exp(forecast_sd * float(x) - 0.5 * forecast_sd**2)
+        total += float(w) * expected_carried(mean * factor, cv, capacity)
+    return total
+
+
+def uncertain_spill_chords(
+    cv: float, forecast_sd: float, relative_breakpoints: tuple[float, ...] = UNCERTAIN_BREAKPOINTS
+) -> list[tuple[float, float]]:
+    """Unit chords (mean demand 1) of `expected_carried_uncertain`, as
+    `(intercept, slope)` pairs, capped by a horizontal chord at the mean."""
+    points = [(r, expected_carried_uncertain(1.0, cv, forecast_sd, r)) for r in relative_breakpoints]
+    chords: list[tuple[float, float]] = []
+    for (c0, g0), (c1, g1) in zip(points[:-1], points[1:], strict=True):
+        slope = (g1 - g0) / (c1 - c0)
+        chords.append((g0 - slope * c0, slope))
+    chords.append((1.0, 0.0))
+    return chords

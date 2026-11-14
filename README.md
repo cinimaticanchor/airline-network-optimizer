@@ -42,7 +42,7 @@ In VS Code: open the folder, pick `.venv/bin/python` as the interpreter, then us
 | `anos unit-costs` | Cost per seat-km by stage length, against IndiGo's published unit costs |
 | `anos backtest` | The frequencies the model chooses against Air India's published schedule |
 | `anos figures` | Every figure this README quotes about the plan, measured in one run (`--hubs DEL,BOM` adds one-stop connections) |
-| `anos develop` | What the idle fleet should fly: new routes and added frequency, with nothing cut |
+| `anos develop` | What the idle fleet should fly: new routes and added frequency, with nothing cut (`--expected-value` decides on the exact expected value over each route's forecast spread; `--scenarios N` adds a scenario-based, optionally risk-averse plan) |
 
 Useful flags: `--probabilistic` risk-adjusts delivery dates by programme confidence;
 `--month N` applies a different month's seasonality (and winds) to the same fleet;
@@ -488,6 +488,110 @@ the model already knows. The robust list and the cautious column are the answer 
 read; the $5.73M is what the model says if every estimate is right, which they will
 not all be.
 
+### Deciding under the uncertainty, not after it
+
+A 60% haircut is a blunt way to handle a forecast that is off by a factor of 1.6: it
+shrinks every route by the same amount, whether the model knows its airports well or
+has seen them once. `anos develop --expected-value` replaces it, and
+`--scenarios N` adds a risk-aware version. Four pieces:
+
+**1. The demand model's own posterior.** Ridge regression is the Gaussian prior
+`effect ~ N(0, σ²/λ)` on the airport effects, so the fitted coefficients have a
+closed-form posterior `N(β̂, σ²(XᵀX + Λ)⁻¹)`. A new route's log demand then has a
+predictive distribution whose spread is the residual scatter plus the uncertainty
+in the coefficients it uses -- wider for an airport seen once than for Delhi. It is
+calibrated: averaged over the known markets, the predicted spread (0.41 in log
+terms) is close to the error actually made on each when it is left out (0.45).
+
+**2. The exact expected value, with no sampling.** With connections off, each
+route's passengers depend only on its own seats and demand, so a plan's expected
+contribution is the sum over routes of each route's expected contribution, and that
+depends only on the route's own forecast distribution. So the expected-value
+problem is solved exactly, at the size of the ordinary model: each new route's
+demand is its forecast mean, and its spill curve integrates over its own predictive
+spread as well as day-to-day variation (`expected_carried_uncertain`, Gauss-Hermite
+quadrature; it matches a 20,000-draw Monte Carlo to within 1%). A route the model is
+unsure of carries less per seat on average, so it is sized more cautiously --
+by exactly as much as its uncertainty warrants, no more.
+
+**3. Scenarios and a risk measure.** For the bad cases, scenarios are drawn from the
+posterior: each is one draw of the whole coefficient vector plus each route's own
+residual, so routes sharing an airport rise and fall together (two Guwahati routes
+correlate at about 0.3). The fleet is then decided once across them in a two-stage
+stochastic programme -- frequencies first, passengers, cabins and connections per
+scenario -- optionally maximising `(1 − r)·mean + r·CVaR₂₀%` in Rockafellar and
+Uryasev's linear form. The solve starts from the point-forecast plan, so whatever it
+manages in its time budget, it never hands back anything worse.
+
+**4. Scored out of sample, in pairs.** Every plan is scored on 30 fresh scenarios
+that no plan was made on, and plans are compared scenario by scenario, so the
+difference comes with its own standard error.
+
+Full network, 1 March 2027, 120 candidate routes:
+
+| Plan made | Expected result a day | Worst fifth | Against the point forecast |
+|---|---|---|---|
+| On the point forecast | $5.62M | $5.12M | -- |
+| On 60% of the forecast | $4.92M | $4.63M | −$0.70M ± 0.04M; worse in 30 of 30 scenarios |
+| Across 10 sampled scenarios | $5.45M | $4.92M | −$0.17M (same 30 scenarios, separate run) |
+| **On the exact expected value** | **$5.66M** | $5.10M | **+$0.035M ± 0.015M; better in 21 of 30** |
+
+Three findings, in order of how much they matter:
+
+- **The flat haircut is the expensive mistake.** It costs $0.70M a day -- about
+  $260M a year -- against simply planning on the forecast, and it is worse in every
+  one of the 30 scenarios. Being cautious by cutting every new route alike throws
+  away routes that are near-certain winners.
+- **Sampled scenarios overfit.** With only ten draws for 120 uncertain routes, the
+  solver keeps the routes that happened to draw high and drops those that drew low,
+  and the plan does $0.17M a day worse than the plain forecast on fresh scenarios.
+  This is the optimizer's curse, and why the exact expected value -- which samples
+  nothing -- is the method to use.
+- **The exact expected value is the best plan, by a small, real margin:** $0.035M
+  a day (about $13M a year), 2.3 standard errors, better in 21 of 30 scenarios. The
+  point forecast was already close because most of what it opens -- the Gulf and
+  South-East Asia from secondary cities -- covers its costs in nearly every scenario.
+
+**Confidence by route** is the most useful output for a decision: the share of the
+30 scenarios in which each new route covers its own cost. Kolkata-Dubai, Kolkata-
+Singapore, Bengaluru-Doha, Hyderabad-Singapore and most of the Gulf routes do so in
+all 30; Mumbai-Hong Kong in 28; Mumbai-Paris in 25; Mumbai-Sydney in 22; Bengaluru-
+New York in 19; several new domestic routes in only 16 to 20.
+
+### How this compares with published work
+
+The pieces are standard. What is new here, as far as the work below shows, is
+putting them together for this question:
+
+- [Grosche, Rothlauf & Heinzl (2007)](https://download.uni-mainz.de/fb03-wi-isym/publikationen/franz/2007-gravity-model.pdf)
+  estimate demand for unserved city pairs from population, income and distance, as
+  a point estimate of the whole market. This model estimates one airline's
+  addressable demand, and carries the estimate's uncertainty forward as a
+  calibrated distribution rather than dropping it.
+- [Listes & Dekker (2005)](https://trid.trb.org/View/759922) and
+  [Repko & Lopes dos Santos (2017)](https://research.tudelft.nl/en/publications/scenario-tree-airline-fleet-planning-for-demand-uncertainty)
+  decide fleet composition across demand scenarios, but the scenarios are assumed,
+  not estimated, and fleet is the only decision.
+- [Şafak, Çavuş & Aktürk (2022)](https://ideas.repec.org/a/eee/transb/v158y2022icp78-101.html)
+  is the closest: a two-stage stochastic programme that expands an existing schedule
+  with new flights, using the existing fleet or a leased aircraft. It is richer than
+  this model in two ways -- demand depends on departure time, and it is solved
+  exactly by decomposition -- but its demand distributions are assumed, it optimises
+  the expectation only, and it is not validated out of sample.
+- [Sherali et al. (2010)](https://vtechworks.lib.vt.edu/handle/10919/25832)
+  integrate schedule design and fleet assignment with itinerary demand by fare
+  class, deterministically.
+
+So this model's contribution is narrow and specific: demand uncertainty
+**estimated from the data** and calibrated; an **exact expected-value** formulation
+for route selection that needs no sampling; risk handled by CVaR when wanted;
+plans **compared out of sample, in pairs**; and the airline's constraints -- nothing
+cut, slots, range and payload, cabins, cargo, weekly patterns -- all binding at
+once. It is weaker than the best published work where those are strongest: no
+departure-time choice, no hub-bank timing, no competitor response, no exact
+decomposition for very large scenario sets, and demand for airports the data does
+not contain cannot be estimated at all.
+
 ---
 
 ## Does it fly what the airline flies?
@@ -728,7 +832,7 @@ src/anos/
   report/geo.py               Map projection and land outlines for the route map
   report/figures.py           Every figure this README quotes, measured from the model
   cli.py                      Command line interface
-tests/                        521 tests
+tests/                        541 tests
 ```
 
 ## Tests

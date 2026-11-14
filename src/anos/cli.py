@@ -964,7 +964,9 @@ def cmd_develop(args: argparse.Namespace) -> int:
     )
     try:
         dev = develop_routes(
-            args.date, model=_model_kwargs(args), ramp_up=args.ramp_up, limit=args.candidates
+            args.date, model=_model_kwargs(args), ramp_up=args.ramp_up, limit=args.candidates,
+            scenarios=args.scenarios, risk_aversion=args.risk_aversion,
+            expected_value=args.expected_value,
         )
     except (InfeasibleNetworkError, KeyError) as exc:
         return _solve_failed("No feasible plan", exc)
@@ -1318,6 +1320,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_develop.add_argument(
         "--ramp-up", type=float, default=0.6,
         help="share of predicted demand a new route wins in the cautious run (default 0.6)",
+    )
+    p_develop.add_argument(
+        "--scenarios", type=int, default=0,
+        help="also decide the fleet across this many demand scenarios sampled from the "
+        "gravity model's posterior, and score every plan on them (default 0: off)",
+    )
+    p_develop.add_argument(
+        "--expected-value", action="store_true",
+        help="also decide on the exact expected value over each route's forecast spread, "
+        "and score every plan on fresh scenarios",
+    )
+    p_develop.add_argument(
+        "--risk-aversion", type=float, default=0.0,
+        help="with --scenarios: weight (0-1) on the worst fifth of scenarios (default 0)",
     )
     add_model(p_develop)
     p_develop.set_defaults(func=cmd_develop)

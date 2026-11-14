@@ -78,7 +78,14 @@ from anos.models import (
 )
 from anos.network.dayparts import connection_feasible, daypart_buckets, feeder_arrival_daypart
 from anos.network.itinerary import build_connection_candidates, build_rotation_candidates
-from anos.optimize.fleet_decision import DAYS, Connection, FleetDecision, decide_fleet
+from anos.optimize.fleet_decision import (
+    DAYS,
+    Connection,
+    FleetDecision,
+    Scenario,
+    decide_fleet,
+    evaluate_frequencies,
+)
 
 HOURS_SCALE = 100  # aircraft-hours -> centihours
 SPILL_SCALE = 1000  # expected-carriage chord coefficients -> integers
@@ -154,6 +161,11 @@ def solve_network(
     belly_cargo: bool = False,
     cabin_revenue: bool = False,
     weekly_frequencies: bool = False,
+    demand_scenarios: list[Scenario] | None = None,
+    risk_aversion: float = 0.0,
+    fixed_weekly_trips: dict[tuple[str, str], int] | None = None,
+    start_weekly_trips: dict[tuple[str, str], int] | None = None,
+    forecast_sd: dict[str, float] | None = None,
 ) -> NetworkPlan:
     """Solve the fleet-assignment problem for one representative day.
 
@@ -244,12 +256,41 @@ def solve_network(
             a week instead of daily or not at all. Frequencies on the returned plan
             are then daily averages and need not be whole numbers. Not available
             together with the blended-fare extensions; connections are.
+        demand_scenarios: decide the fleet once to do well across several demand
+            outcomes rather than for one forecast: a list of `(probability,
+            {market_id: multiplier on mean demand})`. Frequencies are the same in
+            every scenario; passengers, cabins and connections are decided per
+            scenario (`anos.optimize.fleet_decision`). The plan reports the
+            probability-weighted passengers and each scenario's contribution.
+            Needs the fleet decision, so not available with the blended-fare
+            extensions.
+        risk_aversion: with `demand_scenarios`, the weight (0 to 1) on the mean of
+            the worst fifth of scenarios against the mean of all of them.
+        fixed_weekly_trips: score a schedule instead of choosing one -- `(market,
+            type) -> round trips a week`, as `NetworkPlan.weekly_trips()` gives it.
+            Only passengers are decided, in each scenario if any are given, so a
+            plan made one way can be judged on the same footing as a plan made
+            another. Needs the fleet decision.
+        forecast_sd: market -> log-scale spread of its demand forecast. Those
+            markets' passengers are the expectation over the forecast's spread as
+            well as day-to-day variation, which is exact for expected value when
+            each market's passengers depend only on its own seats. Their
+            `base_daily_demand` should be the forecast mean. Needs the fleet decision.
+        start_weekly_trips: a schedule for the fleet decision to start from; the
+            plan returned is never worse than it. A large programme on a busy machine
+            may otherwise run out of time before it finds anything as good.
 
     Raises:
         InfeasibleNetworkError: if no feasible network exists. When service floors
             are the cause, the message and `unmet_floors` name the ones at stake.
     """
-    if cabin_revenue or weekly_frequencies:
+    if (
+        cabin_revenue
+        or weekly_frequencies
+        or demand_scenarios
+        or forecast_sd
+        or fixed_weekly_trips is not None
+    ):
         clashing = [
             name
             for name, on in (
@@ -261,7 +302,13 @@ def solve_network(
             if on
         ]
         if clashing:
-            which = "cabin_revenue" if cabin_revenue else "weekly_frequencies"
+            which = (
+                "cabin_revenue" if cabin_revenue
+                else "weekly_frequencies" if weekly_frequencies
+                else "demand_scenarios" if demand_scenarios
+                else "forecast_sd" if forecast_sd
+                else "fixed_weekly_trips"
+            )
             raise ValueError(
                 f"{which} cannot be combined with {', '.join(clashing)}: those "
                 "extensions are built on the main model's daily, blended-fare "
@@ -780,7 +827,14 @@ def solve_network(
         """One solve of the main model -- or, when demand varies, cabins are on or
         frequency is weekly, the fleet from `anos.optimize.fleet_decision` and the
         plan built from it."""
-        if extensions or not (cabin_revenue or demand_uncertainty or weekly_frequencies):
+        if extensions or not (
+            cabin_revenue
+            or demand_uncertainty
+            or weekly_frequencies
+            or demand_scenarios
+            or forecast_sd
+            or fixed_weekly_trips is not None
+        ):
             return _attempt(soft_floors)
 
         flyable = {m for (m, _t) in economics}
@@ -794,7 +848,7 @@ def solve_network(
             _as_connection(c, by_id[c.market_id], season_month, par, ports, by_cabin=cabin_revenue)
             for c in connections
         ]
-        decided = decide_fleet(
+        spec = dict(
             markets=mkts,
             economics=economics,
             types=types,
@@ -811,7 +865,16 @@ def solve_network(
                 mid: STRATEGIC_FLOOR_WEIGHT if by_id[mid].strategic else 1 for mid in floors
             },
             connections=one_stop,
+            scenarios=demand_scenarios,
+            risk_aversion=risk_aversion,
+            forecast_sd=forecast_sd,
         )
+        if fixed_weekly_trips is not None:
+            # Judging a schedule, not choosing one: floors are reported, not enforced.
+            scored = evaluate_frequencies(fixed_weekly_trips, **{**spec, "soft_floors": True})
+            decided = (scored, None) if scored is not None else None
+        else:
+            decided = decide_fleet(**spec, start_weekly_trips=start_weekly_trips)
         if decided is None:
             return None
         decision, prices = decided
@@ -830,8 +893,18 @@ def solve_network(
             connections=one_stop,
         )
         plan.solve_note = (
-            f"fleet and frequencies decided by branch-and-cut, proved within {decision.gap:.2%}"
+            "passengers decided for a given schedule"
+            if fixed_weekly_trips is not None
+            else f"fleet and frequencies decided by branch-and-cut, proved within {decision.gap:.2%}"
         )
+        if demand_scenarios:
+            plan.solve_note += (
+                f", across {len(demand_scenarios)} demand scenarios"
+                + (f" with risk aversion {risk_aversion:.2f}" if risk_aversion else "")
+            )
+            plan.scenario_probabilities = decision.scenario_probabilities
+            plan.scenario_contribution_usd = decision.scenario_contribution
+            plan.market_scenario_contribution_usd = decision.market_scenario_contribution
         if prices is not None:
             plan.slot_values_usd = prices.slot_usd
             plan.fleet_hour_values_usd = prices.fleet_hour_usd

@@ -390,6 +390,11 @@ class NetworkPlan:
     fleet_hour_values_usd: dict[str, float] = field(default_factory=dict)  # per aircraft-hour
     fleet_ownership_usd_per_day: float = 0.0  # every airframe on the books, flown or not
     connection_hubs: tuple[str, ...] = ()  # hubs one-stop itineraries were sold through
+    # Under demand scenarios: each scenario's probability and the contribution these
+    # frequencies earn in it; the totals above are the probability-weighted ones.
+    scenario_probabilities: tuple[float, ...] = ()
+    scenario_contribution_usd: tuple[float, ...] = ()
+    market_scenario_contribution_usd: dict[str, tuple[float, ...]] = field(default_factory=dict)
     aircraft_day_hours: dict[str, float] = field(default_factory=dict)  # hours one airframe adds
 
     @property
@@ -448,6 +453,15 @@ class NetworkPlan:
 
     def markets_served(self) -> int:
         return sum(1 for p in self.market_plans if p.total_frequency > 0)
+
+    def weekly_trips(self) -> dict[tuple[str, str], int]:
+        """The schedule as `(market, type) -> round trips a week`."""
+        return {
+            (p.market_id, code): round(n * 7)
+            for p in self.market_plans
+            for code, n in p.frequencies.items()
+            if n > 0
+        }
 
     @property
     def operating_result_usd(self) -> float:

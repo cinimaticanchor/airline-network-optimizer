@@ -81,7 +81,7 @@ from ortools.math_opt.python import mathopt
 
 from anos.config import Params
 from anos.data.loaders import CABIN_ORDER
-from anos.forecast.spill import spill_chords
+from anos.forecast.spill import spill_chords, uncertain_spill_chords
 from anos.models import AircraftType, Airport, LegEconomics, Market
 
 DAYS = 7
@@ -136,6 +136,14 @@ class FleetDecision:
     gap: float = 0.0  # how far the best bound proved is above the objective, as a fraction
     # Passengers each way per day on each one-stop itinerary sold, by connection id.
     connecting: dict[str, float] = field(default_factory=dict)
+    # Under demand scenarios: each scenario's probability and the contribution the
+    # chosen frequencies earn in it; `objective_usd` is then the risk-weighted value
+    # the solver maximised and `expected_usd` the probability-weighted one.
+    scenario_probabilities: tuple[float, ...] = (1.0,)
+    scenario_contribution: tuple[float, ...] = ()
+    expected_usd: float = 0.0
+    # Each market's contribution (its passengers less its trips) in each scenario.
+    market_scenario_contribution: dict[str, tuple[float, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -148,18 +156,30 @@ class ShadowPrices:
     relaxation_usd: float  # the relaxation's objective: an upper bound on the plan
 
 
+Scenario = tuple[float, dict[str, float]]  # probability, and demand multipliers by market
+
+
 @dataclass
 class _Programme:
     model: mathopt.Model
     step: int  # weekly round trips one unit of a frequency variable stands for
     units: dict[tuple[str, str], mathopt.Variable] = field(default_factory=dict)
-    flows: dict[tuple[str, str, str], mathopt.Variable] = field(default_factory=dict)
-    connecting: dict[str, mathopt.Variable] = field(default_factory=dict)
+    # Passenger flows and one-stop flows, one dict per scenario.
+    flows: list[dict[tuple[str, str, str], mathopt.Variable]] = field(default_factory=list)
+    connecting: list[dict[str, mathopt.Variable]] = field(default_factory=list)
+    probabilities: tuple[float, ...] = (1.0,)
     value: mathopt.LinearExpression = field(default_factory=mathopt.LinearExpression)
+    # Each scenario's contribution: its passengers less the trips flown (first stage).
+    scenario_value: list[mathopt.LinearExpression] = field(default_factory=list)
+    # Linear terms, (coefficient, variable), of each market's contribution per scenario.
+    market_terms: dict[tuple[int, str], list[tuple[float, mathopt.Variable]]] = field(default_factory=dict)
     shortfall: mathopt.LinearExpression = field(default_factory=mathopt.LinearExpression)
     has_floors: bool = False
     slot_limits: dict[str, mathopt.LinearConstraint] = field(default_factory=dict)
     hour_limits: dict[str, mathopt.LinearConstraint] = field(default_factory=dict)
+    trip_cost_of: dict[str, mathopt.LinearExpression] = field(default_factory=dict)
+    # The "flown at all" switch of each (market, type), under weekly planning.
+    patterns: dict[tuple[str, str], mathopt.Variable] = field(default_factory=dict)
 
 
 def _chords(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -188,31 +208,57 @@ def _build(
     floor_weights: dict[str, int] | None,
     relax: bool,
     connections: list[Connection] | None = None,
+    scenarios: list[Scenario] | None = None,
+    risk_aversion: float = 0.0,
+    tail: float = 0.2,
+    forecast_sd: dict[str, float] | None = None,
 ) -> _Programme:
-    """Build the programme. `relax` drops integrality, leaving its linear relaxation."""
+    """Build the programme. `relax` drops integrality, leaving its linear relaxation.
+
+    Frequencies are decided once. Everything that follows from demand -- passengers,
+    cabins, one-stop flows -- is decided again in each of `scenarios`, a list of
+    `(probability, {market_id: demand multiplier})`; a market absent from a scenario
+    keeps its mean demand. With one scenario of multipliers 1 this is the plain
+    model. The objective is the probability-weighted contribution, or with
+    `risk_aversion` r in (0, 1] the blend `(1 - r) * mean + r * CVaR`, where CVaR is
+    the mean of the worst `tail` of scenarios (Rockafellar and Uryasev's linear form).
+
+    `forecast_sd` is the other way to handle a forecast that may be wrong, and the
+    exact one for expected value: a market listed there gets spill chords that
+    already integrate over its forecast's lognormal spread
+    (`anos.forecast.spill.uncertain_spill_chords`). With no connections, each
+    market's passengers depend only on its own seats and demand, so the expected
+    contribution of a plan is the sum over markets of each market's expected
+    contribution -- which these chords give directly, with no scenarios and so no
+    sampling error. Demand for such a market should be its forecast mean.
+    """
     spill = spill_chords(1.0, params.demand_cv, params.spill_breakpoints) if demand_uncertainty else []
+    cv = params.demand_cv if demand_uncertainty else 0.0
+    by_spread: dict[float, list[tuple[float, float]]] = {}
+
+    def chords_for(mid: str) -> list[tuple[float, float]]:
+        spread = round((forecast_sd or {}).get(mid, 0.0), 3)
+        if spread <= 0.0:
+            return spill
+        if spread not in by_spread:
+            by_spread[spread] = uncertain_spill_chords(cv, spread)
+        return by_spread[spread]
+
     rank = {cabin: i for i, cabin in enumerate(CABIN_ORDER)}  # 0 is the highest cabin
     step = 1 if weekly else DAYS
+    scenarios = scenarios or [(1.0, {})]
+    total_p = sum(p for p, _ in scenarios)
+    probabilities = tuple(p / total_p for p, _ in scenarios)
 
-    prog = _Programme(model=mathopt.Model(name="fleet_decision"), step=step)
+    prog = _Programme(model=mathopt.Model(name="fleet_decision"), step=step, probabilities=probabilities)
     model = prog.model
     slot_use: dict[str, list[mathopt.Variable]] = {}
-
-    # One-stop itineraries, each a flow that takes a seat on both of its legs. Built
-    # first so that every leg knows who is riding it.
     flyable = {m for (m, _t) in economics if m in floors}
-    riding: dict[str, list[mathopt.Variable]] = {}  # leg market -> flows riding it
-    serving: dict[str, list[mathopt.Variable]] = {}  # market -> one-stop flows serving it
-    for c in connections or []:
-        if c.cap <= 0 or not all(leg in flyable for leg in c.legs):
-            continue
-        flow = model.add_variable(lb=0.0, ub=c.cap, name=f"y[{c.connection_id}]")
-        prog.connecting[c.connection_id] = flow
-        prog.value += 2.0 * c.margin_usd * flow
-        for leg in c.legs:
-            riding.setdefault(leg, []).append(flow)
-        serving.setdefault(c.market_id, []).append(flow)
 
+    # -- first stage: how often each type flies each market ---------------------------
+    trip_cost = mathopt.LinearExpression()
+    trip_cost_of: dict[str, mathopt.LinearExpression] = {}
+    rows: list[tuple[Market, list[str], dict, mathopt.LinearExpression, list, float]] = []
     for market in markets:
         mid = market.market_id
         if mid not in floors:
@@ -220,26 +266,25 @@ def _build(
         eligible = sorted(t for (m, t) in economics if m == mid)
         if not eligible:
             continue
-        through = mathopt.fast_sum(riding.get(mid, []))
-        one_stop = mathopt.fast_sum(serving.get(mid, []))
         cap_units = market.max_daily_freq * DAYS // step
-
+        own_cost = mathopt.LinearExpression()
         for t in eligible:
             var = model.add_variable(lb=0, ub=cap_units, is_integer=not relax, name=f"n[{mid},{t}]")
             prog.units[(mid, t)] = var
             econ = economics[(mid, t)]
             # A round trip flown `step` times a week costs step/7 of one a day.
-            prog.value -= (
-                (econ.cost_per_round_trip_usd - econ.cargo_contribution_usd) * step / DAYS * var
-            )
+            own_cost += (econ.cost_per_round_trip_usd - econ.cargo_contribution_usd) * step / DAYS * var
             for iata in (market.origin, market.destination):
                 slot_use.setdefault(iata, []).append(var)
             if weekly and params.minimum_weekly_pattern > 1:
                 # Flown at all, a type flies the route a workable number of times
                 # a week -- not a single stray rotation.
                 used = model.add_variable(lb=0, ub=1, is_integer=not relax, name=f"u[{mid},{t}]")
+                prog.patterns[(mid, t)] = used
                 model.add_linear_constraint(var >= params.minimum_weekly_pattern * used)
                 model.add_linear_constraint(var <= cap_units * used)
+        trip_cost += own_cost
+        trip_cost_of[mid] = own_cost
 
         # Daily-equivalent frequency of each type and of the market.
         daily = {t: (step / DAYS) * prog.units[(mid, t)] for t in eligible}
@@ -261,95 +306,157 @@ def _build(
             points += [(w / DAYS, demand_at(market, w / DAYS)) for w in range(1, DAYS)]
         points += [(float(k), demand_at(market, float(k))) for k in range(1, market.max_daily_freq + 1)]
         peak = max(y for _, y in points)
-        demand = model.add_variable(lb=0.0, ub=peak, name=f"d[{mid}]")
-        for intercept, slope in _chords(points):
-            model.add_linear_constraint(demand <= intercept + slope * frequency)
+        rows.append((market, eligible, daily, frequency, _chords(points), peak))
 
-        domestic = airports[market.origin].is_domestic and airports[market.destination].is_domestic
-        base_cost = params.cost_per_pax(domestic=domestic)
+    # -- second stage, once per scenario: who is carried ------------------------------
+    for k, (_, multipliers) in enumerate(scenarios):
+        tag = f",{k}" if len(scenarios) > 1 else ""
+        flows_k: dict[tuple[str, str, str], mathopt.Variable] = {}
+        connecting_k: dict[str, mathopt.Variable] = {}
+        value_k = mathopt.LinearExpression()
+        terms: dict[str, list[tuple[float, mathopt.Variable]]] = {}
 
-        if not by_cabin:
-            # One blended fare: a seat is a seat.
-            seats = mathopt.fast_sum(
-                economics[(mid, t)].seats_round_trip * daily[t] for t in eligible
-            )
-            pax = model.add_variable(lb=0.0, ub=peak, name=f"p[{mid}]")
-            prog.flows[(mid, "all", "all")] = pax
-            model.add_linear_constraint(pax <= demand)
-            model.add_linear_constraint(pax + through <= seats)
-            # Passengers riding through on a connection are part of the demand for
-            # the seats, exactly as arrivals from another cabin are below.
-            for intercept, slope in spill:
-                model.add_linear_constraint(
-                    pax + (1.0 - intercept) * through <= intercept * demand + slope * seats
-                )
-            if serving.get(mid):
-                model.add_linear_constraint(pax + one_stop <= peak)
-            prog.value += 2.0 * (market.avg_fare_usd - base_cost) * pax
-            continue
-
-        shares = params.cabin_demand_shares(market.region, market.business_mix)
-        fares = params.cabin_fares(market.region, market.business_mix, market.avg_fare_usd)
-        cabin_seats = {
-            cabin: mathopt.fast_sum(
-                sellable_by_cabin(types[t], economics[(mid, t)].seats_round_trip)[cabin] * daily[t]
-                for t in eligible
-            )
-            for cabin in CABIN_ORDER
-        }
-        flows: dict[tuple[str, str], mathopt.Variable] = {}
-        wanted: dict[str, mathopt.LinearExpression] = {}
-        for bought in CABIN_ORDER:
-            share = shares.get(bought, 0.0)
-            if share <= 0:
+        # One-stop itineraries, each a flow that takes a seat on both of its legs.
+        riding: dict[str, list[mathopt.Variable]] = {}  # leg market -> flows riding it
+        serving: dict[str, list[mathopt.Variable]] = {}  # market -> one-stop flows serving it
+        for c in connections or []:
+            if c.cap <= 0 or not all(leg in flyable for leg in c.legs):
                 continue
-            wanted[bought] = share * demand
-            for sat in CABIN_ORDER:
-                flow = model.add_variable(lb=0.0, ub=share * peak, name=f"x[{mid},{bought},{sat}]")
-                flows[(bought, sat)] = flow
-                prog.flows[(mid, bought, sat)] = flow
-                # Carried outside the cabin wanted, a passenger pays the lower fare.
-                fare = min(fares[bought], fares[sat])
-                cost = base_cost * params.cabin_cost_multiple(sat)
-                prog.value += 2.0 * (fare - cost) * flow
+            cap = c.cap * multipliers.get(c.market_id, 1.0)
+            flow = model.add_variable(lb=0.0, ub=cap, name=f"y[{c.connection_id}{tag}]")
+            connecting_k[c.connection_id] = flow
+            value_k += 2.0 * c.margin_usd * flow
+            terms.setdefault(c.market_id, []).append((2.0 * c.margin_usd, flow))
+            for leg in c.legs:
+                riding.setdefault(leg, []).append(flow)
+            serving.setdefault(c.market_id, []).append(flow)
 
-        if serving.get(mid):
-            model.add_linear_constraint(mathopt.fast_sum(flows.values()) + one_stop <= peak)
+        for market, eligible, daily, frequency, chords, peak in rows:
+            mid = market.market_id
+            m = multipliers.get(mid, 1.0)
+            through = mathopt.fast_sum(riding.get(mid, []))
+            one_stop = mathopt.fast_sum(serving.get(mid, []))
+            own = terms.setdefault(mid, [])
 
-        for cabin in CABIN_ORDER:
-            arriving = mathopt.fast_sum(
-                f for (bought, sat), f in flows.items() if sat == cabin and bought != cabin
-            )
-            if cabin == CABIN_ORDER[-1]:
-                arriving = arriving + through  # connecting passengers sit in the lowest cabin
-            own = flows.get((cabin, cabin), 0.0)
-            want = wanted.get(cabin, 0.0)
-            model.add_linear_constraint(own + arriving <= cabin_seats[cabin])
-            # The cabin fills as far as its seats and the demand for them allow, and
-            # whoever arrives from another cabin is part of that demand: everyone
-            # seated is at most `intercept * (want + arriving) + slope * seats`.
-            # Arrivals do not simply take whatever seats are expected to be empty.
-            for intercept, slope in spill:
-                model.add_linear_constraint(
-                    own + (1.0 - intercept) * arriving
-                    <= intercept * want + slope * cabin_seats[cabin]
+            demand = model.add_variable(lb=0.0, ub=m * peak, name=f"d[{mid}{tag}]")
+            for intercept, slope in chords:
+                model.add_linear_constraint(demand <= m * (intercept + slope * frequency))
+
+            domestic = airports[market.origin].is_domestic and airports[market.destination].is_domestic
+            base_cost = params.cost_per_pax(domestic=domestic)
+
+            if not by_cabin:
+                # One blended fare: a seat is a seat.
+                seats = mathopt.fast_sum(
+                    economics[(mid, t)].seats_round_trip * daily[t] for t in eligible
                 )
-            if cabin not in wanted:
+                pax = model.add_variable(lb=0.0, ub=m * peak, name=f"p[{mid}{tag}]")
+                flows_k[(mid, "all", "all")] = pax
+                model.add_linear_constraint(pax <= demand)
+                model.add_linear_constraint(pax + through <= seats)
+                # Passengers riding through on a connection are part of the demand for
+                # the seats, exactly as arrivals from another cabin are below.
+                for intercept, slope in chords_for(mid):
+                    model.add_linear_constraint(
+                        pax + (1.0 - intercept) * through <= intercept * demand + slope * seats
+                    )
+                if serving.get(mid):
+                    model.add_linear_constraint(pax + one_stop <= m * peak)
+                margin = 2.0 * (market.avg_fare_usd - base_cost)
+                value_k += margin * pax
+                own.append((margin, pax))
                 continue
-            leaving = {
-                sat: f for (bought, sat), f in flows.items() if bought == cabin and sat != cabin
+
+            shares = params.cabin_demand_shares(market.region, market.business_mix)
+            fares = params.cabin_fares(market.region, market.business_mix, market.avg_fare_usd)
+            cabin_seats = {
+                cabin: mathopt.fast_sum(
+                    sellable_by_cabin(types[t], economics[(mid, t)].seats_round_trip)[cabin] * daily[t]
+                    for t in eligible
+                )
+                for cabin in CABIN_ORDER
             }
-            model.add_linear_constraint(own + mathopt.fast_sum(leaving.values()) <= want)
-            # Only part of what the cabin could not seat travels elsewhere.
-            unseated = want - own
-            model.add_linear_constraint(
-                mathopt.fast_sum(f for sat, f in leaving.items() if rank[sat] < rank[cabin])
-                <= params.upgrade_recapture * unseated
-            )
-            model.add_linear_constraint(
-                mathopt.fast_sum(f for sat, f in leaving.items() if rank[sat] > rank[cabin])
-                <= params.buy_down_recapture * unseated
-            )
+            flows: dict[tuple[str, str], mathopt.Variable] = {}
+            wanted: dict[str, mathopt.LinearExpression] = {}
+            for bought in CABIN_ORDER:
+                share = shares.get(bought, 0.0)
+                if share <= 0:
+                    continue
+                wanted[bought] = share * demand
+                for sat in CABIN_ORDER:
+                    flow = model.add_variable(
+                        lb=0.0, ub=share * m * peak, name=f"x[{mid},{bought},{sat}{tag}]"
+                    )
+                    flows[(bought, sat)] = flow
+                    flows_k[(mid, bought, sat)] = flow
+                    # Carried outside the cabin wanted, a passenger pays the lower fare.
+                    fare = min(fares[bought], fares[sat])
+                    cost = base_cost * params.cabin_cost_multiple(sat)
+                    value_k += 2.0 * (fare - cost) * flow
+                    own.append((2.0 * (fare - cost), flow))
+
+            if serving.get(mid):
+                model.add_linear_constraint(mathopt.fast_sum(flows.values()) + one_stop <= m * peak)
+
+            for cabin in CABIN_ORDER:
+                arriving = mathopt.fast_sum(
+                    f for (bought, sat), f in flows.items() if sat == cabin and bought != cabin
+                )
+                if cabin == CABIN_ORDER[-1]:
+                    arriving = arriving + through  # connecting passengers sit in the lowest cabin
+                own_flow = flows.get((cabin, cabin), 0.0)
+                want = wanted.get(cabin, 0.0)
+                model.add_linear_constraint(own_flow + arriving <= cabin_seats[cabin])
+                # The cabin fills as far as its seats and the demand for them allow, and
+                # whoever arrives from another cabin is part of that demand: everyone
+                # seated is at most `intercept * (want + arriving) + slope * seats`.
+                # Arrivals do not simply take whatever seats are expected to be empty.
+                for intercept, slope in chords_for(mid):
+                    model.add_linear_constraint(
+                        own_flow + (1.0 - intercept) * arriving
+                        <= intercept * want + slope * cabin_seats[cabin]
+                    )
+                if cabin not in wanted:
+                    continue
+                leaving = {
+                    sat: f for (bought, sat), f in flows.items() if bought == cabin and sat != cabin
+                }
+                model.add_linear_constraint(own_flow + mathopt.fast_sum(leaving.values()) <= want)
+                # Only part of what the cabin could not seat travels elsewhere.
+                unseated = want - own_flow
+                model.add_linear_constraint(
+                    mathopt.fast_sum(f for sat, f in leaving.items() if rank[sat] < rank[cabin])
+                    <= params.upgrade_recapture * unseated
+                )
+                model.add_linear_constraint(
+                    mathopt.fast_sum(f for sat, f in leaving.items() if rank[sat] > rank[cabin])
+                    <= params.buy_down_recapture * unseated
+                )
+
+        prog.flows.append(flows_k)
+        prog.connecting.append(connecting_k)
+        prog.scenario_value.append(value_k - trip_cost)
+        for mid, own in terms.items():
+            prog.market_terms[(k, mid)] = own
+
+    # -- the objective ---------------------------------------------------------------------
+    expected = mathopt.fast_sum(p * v for p, v in zip(probabilities, prog.scenario_value, strict=True))
+    if risk_aversion > 0 and len(scenarios) > 1:
+        # CVaR of the lower tail: eta is the tail's threshold, z_k how far below it a
+        # scenario falls. Maximising eta - mean(z)/tail gives the mean of the worst
+        # `tail` of outcomes.
+        eta = model.add_variable(lb=-math.inf, ub=math.inf, name="cvar_eta")
+        shortfalls = [
+            model.add_variable(lb=0.0, ub=math.inf, name=f"cvar_z[{k}]")
+            for k in range(len(scenarios))
+        ]
+        for z, v in zip(shortfalls, prog.scenario_value, strict=True):
+            model.add_linear_constraint(z >= eta - v)
+        cvar = eta - mathopt.fast_sum(p * z for p, z in zip(probabilities, shortfalls, strict=True)) / tail
+        prog.value = (1.0 - risk_aversion) * expected + risk_aversion * cvar
+    else:
+        prog.value = expected
+    prog.trip_cost_of = trip_cost_of
 
     # Fleet hours by type and departure slots by airport, as daily averages.
     for code in types:
@@ -499,8 +606,41 @@ def _warm_start(prog: _Programme, gap: float, seconds: float) -> _Outcome | None
     )
 
 
+def _completed(
+    prog: _Programme, weekly_trips: dict[tuple[str, str], int], seconds: float
+) -> _Outcome | None:
+    """A whole answer to the programme from a schedule alone: the schedule fixed,
+    everything else (passengers in every scenario) solved for. `None` if that
+    schedule is not feasible here. Its bound is not a bound on the programme, so
+    it is set to say nothing."""
+    fixed = []
+    for key, var in prog.units.items():
+        units = weekly_trips.get(key, 0) / prog.step
+        fixed.append((var, var.lower_bound, var.upper_bound))
+        var.lower_bound = var.upper_bound = float(units)
+    for key, var in prog.patterns.items():
+        on = 1.0 if weekly_trips.get(key, 0) > 0 else 0.0
+        fixed.append((var, var.lower_bound, var.upper_bound))
+        var.lower_bound = var.upper_bound = on
+    try:
+        out = _run(prog, "HIGHS", 0.0, seconds)
+    finally:
+        for var, lower, upper in fixed:
+            var.lower_bound, var.upper_bound = lower, upper
+    if out is None:
+        return None
+    no_bound = math.inf if out.is_max else -math.inf
+    return _Outcome(out.values, out.objective, no_bound, out.seconds, out.is_max)
+
+
 def _solve(
-    prog: _Programme, params: Params, backend: str, gap: float, *, warm: bool = False
+    prog: _Programme,
+    params: Params,
+    backend: str,
+    gap: float,
+    *,
+    warm: bool = False,
+    start: _Outcome | None = None,
 ) -> _Outcome | None:
     """Solve to within `gap`, on one backend or -- with "AUTO" -- on two.
 
@@ -513,11 +653,12 @@ def _solve(
     reported.
     """
     budget = params.solver_max_seconds
+    hint = start.values if start is not None else None
     if backend != "AUTO":
-        return _run(prog, backend, gap, budget)
+        return _best_of(start, _run(prog, backend, gap, budget, hint=hint))
 
     allowed = min(QUICK_SECONDS, budget)
-    best = _run(prog, "HIGHS", gap, allowed)
+    best = _best_of(start, _run(prog, "HIGHS", gap, allowed, hint=hint))
     if best is not None and best.proven(gap):
         return best
     left = budget - (best.seconds if best is not None else allowed)
@@ -536,6 +677,57 @@ def _solve(
     return _best_of(best, slow)
 
 
+def _linear_value(terms: list[tuple[float, mathopt.Variable]], values: dict) -> float:
+    return sum(coef * values[var] for coef, var in terms)
+
+
+def _expression_value(expr: mathopt.LinearExpression, values: dict) -> float:
+    """A linear expression at a solution."""
+    flat = mathopt.as_flat_linear_expression(expr)
+    return flat.offset + sum(coef * values[var] for var, coef in flat.terms.items())
+
+
+def _decision(prog: _Programme, outcome: _Outcome, seconds: float, gap: float) -> FleetDecision:
+    """Read a solved programme out as a decision. Passengers and one-stop flows are
+    probability-weighted across the scenarios."""
+    values = outcome.values
+    probabilities = prog.probabilities
+    passengers: dict[tuple[str, str, str], float] = {}
+    for p, flows in zip(probabilities, prog.flows, strict=True):
+        for key, var in flows.items():
+            passengers[key] = passengers.get(key, 0.0) + p * max(0.0, values[var])
+    connecting: dict[str, float] = {}
+    for p, flows in zip(probabilities, prog.connecting, strict=True):
+        for key, var in flows.items():
+            connecting[key] = connecting.get(key, 0.0) + p * max(0.0, values[var])
+    scenario_contribution = tuple(_expression_value(v, values) for v in prog.scenario_value)
+    markets = sorted({mid for _, mid in prog.market_terms})
+    per_market = {
+        mid: tuple(
+            _linear_value(prog.market_terms.get((k, mid), []), values)
+            - _expression_value(prog.trip_cost_of[mid], values)
+            for k in range(len(probabilities))
+        )
+        for mid in markets
+    }
+    return FleetDecision(
+        weekly_trips={
+            key: prog.step * int(round(values[var])) for key, var in prog.units.items()
+        },
+        passengers=passengers,
+        # Optimality is judged on the bound actually proved.
+        status="OPTIMAL" if outcome.proven(gap) else "FEASIBLE",
+        objective_usd=outcome.objective,
+        seconds=seconds + outcome.seconds,
+        gap=max(0.0, outcome.bound - outcome.objective) / max(abs(outcome.objective), 1.0),
+        connecting=connecting,
+        scenario_probabilities=probabilities,
+        scenario_contribution=scenario_contribution,
+        expected_usd=sum(p * v for p, v in zip(probabilities, scenario_contribution, strict=True)),
+        market_scenario_contribution=per_market,
+    )
+
+
 def decide_fleet(
     *,
     markets: list[Market],
@@ -552,6 +744,11 @@ def decide_fleet(
     soft_floors: bool = False,
     floor_weights: dict[str, int] | None = None,
     connections: list[Connection] | None = None,
+    scenarios: list[Scenario] | None = None,
+    risk_aversion: float = 0.0,
+    tail: float = 0.2,
+    start_weekly_trips: dict[tuple[str, str], int] | None = None,
+    forecast_sd: dict[str, float] | None = None,
     backend: str = "AUTO",
 ) -> tuple[FleetDecision, ShadowPrices | None] | None:
     """Choose every market's frequency and types to maximise revenue less trip cost.
@@ -565,7 +762,12 @@ def decide_fleet(
     blended-fare one, and `weekly` lets frequency be any whole number of round trips
     a week rather than a whole number a day. With `soft_floors`, frequency may fall
     below a floor but the weighted shortfall (`floor_weights`, default 1) is driven
-    to its minimum before revenue is considered.
+    to its minimum before revenue is considered. `scenarios` makes the decision a
+    two-stage stochastic one (see `_build`): frequencies are chosen once to do well
+    across every demand scenario, and `risk_aversion` weights the worst `tail` of
+    them. `start_weekly_trips` is a schedule to start from -- typically the plan made
+    on the point forecast. The answer is never worse than it, whatever the solver
+    manages in the time it has.
     """
     spec = {
         "markets": markets,
@@ -582,6 +784,10 @@ def decide_fleet(
         "soft_floors": soft_floors,
         "floor_weights": floor_weights,
         "connections": connections,
+        "scenarios": scenarios,
+        "risk_aversion": risk_aversion,
+        "tail": tail,
+        "forecast_sd": forecast_sd,
     }
     prog = _build(**spec, relax=False)
 
@@ -599,25 +805,41 @@ def decide_fleet(
         prog.model.add_linear_constraint(prog.shortfall <= shortfall_cap)
 
     prog.model.maximize(prog.value)
-    outcome = _solve(prog, params, backend, gap=params.solver_relative_gap, warm=True)
+    start = (
+        _completed(prog, start_weekly_trips, params.solver_max_seconds)
+        if start_weekly_trips is not None
+        else None
+    )
+    outcome = _solve(prog, params, backend, gap=params.solver_relative_gap, warm=True, start=start)
     if outcome is None:
         return None
-
-    decision = FleetDecision(
-        weekly_trips={
-            key: prog.step * int(round(outcome.values[var])) for key, var in prog.units.items()
-        },
-        passengers={key: max(0.0, outcome.values[var]) for key, var in prog.flows.items()},
-        # Optimality is judged on the bound actually proved.
-        status="OPTIMAL" if outcome.proven(params.solver_relative_gap) else "FEASIBLE",
-        objective_usd=outcome.objective,
-        seconds=seconds + outcome.seconds,
-        gap=max(0.0, outcome.bound - outcome.objective) / max(abs(outcome.objective), 1.0),
-        connecting={
-            key: max(0.0, outcome.values[var]) for key, var in prog.connecting.items()
-        },
-    )
+    decision = _decision(prog, outcome, seconds, params.solver_relative_gap)
     return decision, _shadow_prices(spec, shortfall_cap, params)
+
+
+def evaluate_frequencies(weekly_trips: dict[tuple[str, str], int], **spec) -> FleetDecision | None:
+    """How a given set of frequencies fares across `spec["scenarios"]`: the same
+    programme with the first stage fixed, so only passengers are decided. Takes the
+    arguments of `decide_fleet` less `backend`. Used to score any plan -- however it
+    was made -- on the same scenarios, which is the only fair comparison between a
+    plan made on mean demand and one made across the scenarios."""
+    spec.setdefault("weekly", False)
+    spec.setdefault("soft_floors", False)
+    spec.setdefault("floor_weights", None)
+    spec.setdefault("connections", None)
+    spec.setdefault("scenarios", None)
+    spec.setdefault("risk_aversion", 0.0)
+    spec.setdefault("tail", 0.2)
+    spec.setdefault("forecast_sd", None)
+    prog = _build(**spec, relax=True)
+    for key, var in prog.units.items():
+        units = weekly_trips.get(key, 0) / prog.step
+        var.lower_bound = var.upper_bound = float(units)
+    prog.model.maximize(prog.value)
+    outcome = _run(prog, "HIGHS", 0.0, spec["params"].solver_max_seconds)
+    if outcome is None:
+        return None
+    return _decision(prog, outcome, 0.0, 0.0)
 
 
 def shadow_prices(**spec) -> ShadowPrices | None:
@@ -628,6 +850,10 @@ def shadow_prices(**spec) -> ShadowPrices | None:
     spec.setdefault("soft_floors", False)
     spec.setdefault("floor_weights", None)
     spec.setdefault("connections", None)
+    spec.setdefault("scenarios", None)
+    spec.setdefault("risk_aversion", 0.0)
+    spec.setdefault("tail", 0.2)
+    spec.setdefault("forecast_sd", None)
     return _shadow_prices(spec, None, spec["params"])
 
 
