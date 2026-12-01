@@ -109,11 +109,22 @@ orders:
     count: 10
     start: 2028-06-01
     end: 2031-12-31
-    confidence: 0.55
+    confidence: 0.68
+    # 2026-12 UPDATE (researched via public web search): the FAA issued the 737 MAX
+    # 10 type certificate on 2026-10-20 (FAA newsroom; Boeing newsroom
+    # "FAA certifies Boeing 737-10", 2026-10-20), after nearly 1,000 test flights --
+    # the certification risk this confidence was originally discounting for has
+    # resolved. Raised from 0.55, but kept below the MAX 8 top-up's 0.80: Air India's
+    # units are the first MAX 10s on its property (a type newly entering the
+    # worldwide fleet, not an incremental buy on an already-flying type), delivery
+    # doesn't start until 2028-06, and Boeing reported a backlog of 1,555 MAX 10
+    # orders from 30+ customers at certification, so production-slot queueing is a
+    # real remaining risk even with certification no longer in question.
     note: Jan-2026 Wings India order, the other half of the 30-aircraft MAX top-up.
-      New variant/type to the fleet -- gated on MAX 10 certification, which (like
-      777X and A321XLR elsewhere in this file) has a real history of slipping, hence
-      the lower confidence than the MAX 8 top-up immediately above
+      New variant/type to the fleet -- was gated on MAX 10 certification, which (like
+      777X and A321XLR elsewhere in this file) had a real history of slipping; now
+      certified (see 2026-12 UPDATE above), so remaining risk is production/delivery
+      queueing rather than certification itself
 
   - type: A350-900
     count: 12
