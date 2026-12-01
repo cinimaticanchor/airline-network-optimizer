@@ -7,7 +7,47 @@
 # summary: one-paragraph human-readable summary of what that run found and changed
 # sources_checked: list of {source, checked_on} the last run actually queried
 # data_changes: list of {file, change, reason, source} applied in the last run
-last_run: null
-summary: null
-sources_checked: []
-data_changes: []
+last_run: 2026-12-01
+summary: >
+  First automated refresh (covering the window since the 2026-08-15 initial
+  commit). Checked Air India orders/deliveries, ATF pricing, DGCA bulletins
+  and global demand forecasts. One material, citable change: the FAA's
+  2026-10-20 737 MAX 10 type certification resolved the certification risk
+  that tranche's confidence was discounting, so fleet.yaml's confidence was
+  raised 0.55 -> 0.68. ATF price moves (an Oct spike to ~INR 137/L, a partly
+  unconfirmed Dec 1 cut) and a disputed/unresolved Mumbai T1 international
+  slot-cut proposal were judged not yet citable/stable enough to act on and
+  are flagged for the next cycle. No new demand-forecast edition found.
+sources_checked:
+  - source: Boeing newsroom, "FAA certifies Boeing 737-10"
+    checked_on: 2026-12-01
+  - source: FAA newsroom, "Federal Aviation Administration Issues Certification for Boeing 737 MAX-10"
+    checked_on: 2026-12-01
+  - source: Leeham News, 777X/GE9X ETOPS mid-seal coverage (2026-09-17)
+    checked_on: 2026-12-01
+  - source: Airbus, A321XLR delivery/program coverage (Air Canada first delivery, 2026-04-24)
+    checked_on: 2026-12-01
+  - source: Free Press Journal, Air India A350-1000 delivery timeline (2026-08-31)
+    checked_on: 2026-12-01
+  - source: IATA Jet Fuel Price Monitor (reading as of 2026-10-09)
+    checked_on: 2026-12-01
+  - source: India ATF retail price trackers, Delhi benchmark, Aug-Dec 2026 revisions
+    checked_on: 2026-12-01
+  - source: Reporting on proposed Mumbai (BOM) Terminal 1 international slot cut (MIAL), dates conflicting (Oct 2026/Jan 2027/Mar 2027)
+    checked_on: 2026-12-01
+  - source: Reporting on IndiGo DGCA-mandated winter-schedule slot cut and possible AI benefit (pre-decision, dated Dec 2025)
+    checked_on: 2026-12-01
+  - source: Airbus Global Market Forecast 2026-2045 (confirmed same edition already cited in demand_growth.yaml, published 2026-07-08)
+    checked_on: 2026-12-01
+  - source: Boeing Commercial Market Outlook 2026 (confirmed "almost identical" to 2025 edition per Reuters coverage; no edit warranted)
+    checked_on: 2026-12-01
+data_changes:
+  - file: data/fleet.yaml
+    change: "B737MAX10 order tranche confidence raised 0.55 -> 0.68"
+    reason: >
+      FAA issued the 737 MAX 10 type certificate on 2026-10-20, resolving
+      the certification-slip risk this confidence was discounting for.
+      Kept below the MAX 8 top-up's 0.80 since these are the first MAX 10s
+      on Air India's property and Boeing's 1,555-order backlog means
+      production-slot queueing is a real remaining risk.
+    source: "FAA newsroom / Boeing newsroom, \"FAA certifies Boeing 737-10\", 2026-10-20"
