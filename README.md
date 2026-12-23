@@ -488,6 +488,81 @@ the model already knows. The robust list and the cautious column are the answer 
 read; the $5.73M is what the model says if every estimate is right, which they will
 not all be.
 
+### Demand from what was actually flown
+
+The gravity model above learns every airport's pull from the one or two markets it
+appears in, and those markets' demand figures are themselves estimates. Since then
+it has been replaced (`anos develop --demand-model traffic`, the default) by a model
+that starts from what was actually flown, in two parts:
+
+**Market size.** DGCA publishes passengers on every scheduled city pair, all
+airlines, domestic monthly and international quarterly
+(`data/validation/dgca_city_pairs.csv`, 2024 and 2025). Where any airline flies the
+pair, that is its size. Where none does, a gravity model fitted to the 524 pairs
+carrying at least 30 passengers a day each way supplies it, estimated by Poisson
+pseudo-maximum likelihood (Santos Silva and Tenreyro, 2006), the standard for
+gravity equations.
+
+**The airline's share of it,** regressed on the kind of market, whether one end is
+a hub, the market's size and the distance, and fitted to the airline's own markets.
+
+Scored on the airline's own markets, left out one at a time and one airport at a
+time (`anos.planning.demand_model.compare_with_gravity`):
+
+| | Gravity on the airline's markets | DGCA size x share |
+|---|---|---|
+| A market it has not seen | off by x1.57 | **x1.37** |
+| Every market at an airport it has not seen | x2.03 | **x1.38** |
+| Truth inside its own 80% interval | 75% | 76% |
+| An airport it has no data for at all | average guess | from DGCA traffic |
+
+**What it found in the inputs.** Domestically, the airline's demand figures come to
+12-60% of what flies each pair, as they should. On long haul they come to *more*
+than everyone carries: Delhi-San Francisco is planned at 430 a day each way against
+277 flown nonstop in 2025, Delhi-Washington at 290 against 76. That is not a
+contradiction. DGCA counts only nonstop passengers, and most India-North America
+travellers connect through the Gulf or Europe; the demand figures are the whole
+city-pair market. The share model takes this as information, and it is the main
+reason new long-haul routes come out so uncertain: their market has to be estimated
+from a gravity model off by a factor of two, and their "share" is a multiple, not a
+fraction. 2025 was also disrupted -- the June crash, the Pakistan closure, Tel Aviv
+suspended -- which is why both years are averaged.
+
+**What it changed.** Kolkata-Dubai fell from 552 a day each way to 282: the old
+model had the airline carrying as many passengers as fly the route today on every
+airline together. Routes from airports the model could not see before entered the
+list on DGCA's evidence: Delhi-Bagdogra, Delhi-Ranchi, Delhi-Amritsar, Kozhikode-
+Dubai, Thiruvananthapuram-Abu Dhabi, Tiruchirappalli-Singapore. Twenty-four Indian
+airports were added for this (coordinates from OurAirports), and the coarse
+closed-airspace outlines were corrected where they had put Amritsar and Jammu
+inside Pakistan and Leh inside Tibet (no existing route's fuel or block time moved
+by more than 0.04%).
+
+**Re-planned on it** (`anos develop --expected-value`, full network, scored on 30
+fresh scenarios drawn from this model):
+
+| Plan made | Expected result a day | Worst fifth | Against the point forecast |
+|---|---|---|---|
+| On the point forecast | $5.99M | $5.32M | -- |
+| On 60% of the forecast | $5.35M | $4.94M | −$0.64M ± 0.04M |
+| **On the exact expected value** | **$6.10M** | **$5.42M** | **+$0.11M ± 0.03M** |
+
+The idle narrowbodies go overwhelmingly to the Gulf and South-East Asia from South
+and secondary Indian cities -- Kochi, Chennai, Bengaluru, Hyderabad, Kozhikode and
+Thiruvananthapuram to Abu Dhabi, Dubai, Doha and Jeddah; Tiruchirappalli, Chennai,
+Hyderabad and Kochi to Singapore and Kuala Lumpur; Mumbai to Hong Kong and Riyadh --
+nearly all covering their costs in every one of the 30 scenarios. New long-haul from
+Mumbai, Bengaluru and Kolkata (Sydney, Haneda, Birmingham, London, Toronto) does so
+in only about half. Every aircraft type ends up fully used; Mumbai's slots run out,
+and one more is worth $14,200 a day; the A321XLR is the one type worth buying.
+
+**Read this against the airline group, not the airline.** DGCA's market sizes
+include every carrier, Air India Express among them, and many of these routes --
+Kerala and Tamil Nadu to the Gulf, Tiruchirappalli-Singapore -- are Air India
+Express's today. The model plans Air India alone, so where its sister airline
+already flies a route, part of what it finds is traffic the group already carries.
+Planning the two airlines together is the next step for this question.
+
 ### Deciding under the uncertainty, not after it
 
 A 60% haircut is a blunt way to handle a forecast that is off by a factor of 1.6: it
@@ -663,7 +738,7 @@ Everything in `data/` is a **Tier-1 public-source proxy**, not a system of recor
 |---|---|---|
 | `fleet.yaml` | In-service fleet, order book, retirements, retrofits | Air India monthly fleet disclosure, OEM order books |
 | `aircraft_types.yaml` | Seats, range, burn, turn times, maintenance intervals | Manufacturer specs, published maintenance benchmarks |
-| `airports.csv` | 59 airports with coordinates, slot caps, curfews | Published airport data; Delhi and Mumbai slot caps from the airline's scheduled departures (see the file's header) |
+| `airports.csv` | 83 airports with coordinates, slot caps, curfews | Published airport data; Delhi and Mumbai slot caps from the airline's scheduled departures (see the file's header); the 24 added for route development from OurAirports (public domain) |
 | `markets.csv` | 101 O&D markets with demand, fare and competition estimates | DGCA traffic statistics, published schedules, fare sampling |
 | `cost_params.yaml` | Fuel, charges, demand behaviour, solver settings | ATF notifications, published tariff schedules |
 | `aircraft_performance.yaml` | Mass limits, tank capacity, design-range points, mission policy | Manufacturer airport-planning data and type pages |
@@ -672,6 +747,7 @@ Everything in `data/` is a **Tier-1 public-source proxy**, not a system of recor
 | `cargo.yaml` | Hold volumes, cargo yields by region, fill and handling | Manufacturer hold volumes; yields are stated assumptions |
 | `geo/land_110m.json` | Simplified land outlines for the report's route map | Natural Earth 1:110m, public domain |
 | `validation/*.csv` | Published fuel-burn, timetable, frequency and airport-departure figures the model is checked against | Trade-press fuel tables; Air India's 2026 timetable, schedule announcements and press notes; Network Thoughts' schedule counts |
+| `validation/dgca_city_pairs.csv` | Passengers flown on every scheduled city pair between the model's airports, all airlines, 2024 and 2025 | DGCA monthly domestic and quarterly international statistics, via [india-aviation-traffic](https://github.com/Vonter/india-aviation-traffic); **ODbL v1.0**, and this extract is too |
 
 **Treat the ranking and the direction of results as the deliverable. Treat the absolute
 dollar figures as indicative** until the model is rebuilt on Air India's own PSS/GDS
@@ -828,11 +904,12 @@ src/anos/
   scenarios/engine.py         What-if engine
   planning/backtest.py        The model's frequencies against the published schedule
   planning/route_development.py  Gravity-model demand for routes not flown; new routes for the idle fleet
+  planning/demand_model.py    Demand from DGCA traffic: market size (Poisson gravity) x the airline's share
   report/html_report.py       Self-contained HTML report: charts, route map, tables
   report/geo.py               Map projection and land outlines for the route map
   report/figures.py           Every figure this README quotes, measured from the model
   cli.py                      Command line interface
-tests/                        541 tests
+tests/                        555 tests
 ```
 
 ## Tests

@@ -966,7 +966,7 @@ def cmd_develop(args: argparse.Namespace) -> int:
         dev = develop_routes(
             args.date, model=_model_kwargs(args), ramp_up=args.ramp_up, limit=args.candidates,
             scenarios=args.scenarios, risk_aversion=args.risk_aversion,
-            expected_value=args.expected_value,
+            expected_value=args.expected_value, demand_model=args.demand_model,
         )
     except (InfeasibleNetworkError, KeyError) as exc:
         return _solve_failed("No feasible plan", exc)
@@ -1325,6 +1325,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--scenarios", type=int, default=0,
         help="also decide the fleet across this many demand scenarios sampled from the "
         "gravity model's posterior, and score every plan on them (default 0: off)",
+    )
+    p_develop.add_argument(
+        "--demand-model", choices=("traffic", "gravity"), default="traffic",
+        help="demand for new routes: DGCA market size x the airline's share (default), or "
+        "the gravity model fitted to the airline's own markets",
     )
     p_develop.add_argument(
         "--expected-value", action="store_true",

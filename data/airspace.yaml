@@ -29,8 +29,15 @@ closures:
       - [27.8, 69.6]
       - [28.0, 71.9]
       - [29.9, 73.3]
-      - [31.2, 74.6]
-      - [32.5, 75.3]
+      # Along the Punjab and Jammu border, which runs a few tens of kilometres west of
+      # Amritsar and Jammu airports: west of Wagah, east to Dera Baba Nanak, and west
+      # of R.S. Pura and Akhnoor. A straighter line put both airports inside Pakistan.
+      - [31.2, 74.55]
+      - [31.6, 74.52]
+      - [32.05, 74.95]
+      - [32.35, 75.15]
+      - [32.55, 74.70]
+      - [32.95, 74.55]
       - [33.0, 74.3]
       - [34.8, 74.0]
       - [35.5, 77.0]
@@ -62,6 +69,8 @@ closures:
     # Karakoram so no gap exists between the two.
     polygon:
       - [34.6, 76.4]
+      # East of Leh: the line of actual control runs near 78.5E through Ladakh.
+      - [34.0, 78.4]
       - [31.0, 79.3]
       - [29.0, 82.5]
       - [27.9, 87.0]

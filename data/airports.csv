@@ -15,6 +15,11 @@
 #   either airport and its cap has to rise with it (`anos validate` checks).
 #
 #   Elsewhere the figure is a generous ceiling that is not expected to bind.
+#
+# The airports from ATQ on were added for route development: coordinates from
+# OurAirports (public domain, ourairports.com, retrieved 2026-12), widebody_capable
+# where the longest runway is at least 2,900 m (Leh excepted, at 3,256 m elevation),
+# none slot-coordinated, curfews not modelled.
 iata,name,city,country,lat,lon,widebody_capable,slot_constrained,daily_slot_cap,curfew,timezone_offset_h
 DEL,Indira Gandhi Intl,Delhi,IN,28.5562,77.1000,yes,yes,167,no,5.5
 BOM,Chhatrapati Shivaji Maharaj Intl,Mumbai,IN,19.0887,72.8679,yes,yes,94,no,5.5
@@ -75,3 +80,27 @@ CMB,Bandaranaike Intl,Colombo,LK,7.1808,79.8841,yes,no,24,no,5.5
 KTM,Tribhuvan Intl,Kathmandu,NP,27.6966,85.3591,no,yes,18,yes,5.75
 MLE,Velana Intl,Male,MV,4.1918,73.5291,yes,no,18,no,5.0
 DAC,Hazrat Shahjalal Intl,Dhaka,BD,23.8433,90.3978,yes,no,18,no,6.0
+ATQ,Sri Guru Ram Das Ji Intl,Amritsar,IN,31.7096,74.7973,yes,no,40,no,5.5
+IXJ,Jammu,Jammu,IN,32.6888,74.8382,no,no,40,no,5.5
+IXL,Kushok Bakula Rimpochee,Leh,IN,34.1359,77.5465,no,no,40,no,5.5
+DED,Jolly Grant,Dehradun,IN,30.1892,78.1767,no,no,40,no,5.5
+UDR,Maharana Pratap,Udaipur,IN,24.6177,73.8961,no,no,40,no,5.5
+BHO,Raja Bhoj,Bhopal,IN,23.2875,77.3374,no,no,40,no,5.5
+RPR,Swami Vivekananda,Raipur,IN,21.1804,81.7388,no,no,40,no,5.5
+IXR,Birsa Munda,Ranchi,IN,23.3143,85.3217,no,no,40,no,5.5
+VTZ,Visakhapatnam,Visakhapatnam,IN,17.9715,83.5036,yes,no,40,no,5.5
+CJB,Coimbatore Intl,Coimbatore,IN,11.0300,77.0434,no,no,40,no,5.5
+IXB,Bagdogra,Siliguri,IN,26.6812,88.3286,no,no,40,no,5.5
+IXZ,Veer Savarkar Intl,Port Blair,IN,11.6402,92.7290,yes,no,40,no,5.5
+IXE,Mangaluru Intl,Mangaluru,IN,12.9547,74.8868,no,no,40,no,5.5
+CCJ,Calicut Intl,Kozhikode,IN,11.1360,75.9552,no,no,40,no,5.5
+BDQ,Vadodara,Vadodara,IN,22.3362,73.2263,no,no,40,no,5.5
+STV,Surat Intl,Surat,IN,21.1155,72.7433,yes,no,40,no,5.5
+IMF,Bir Tikendrajit Intl,Imphal,IN,24.7600,93.8967,no,no,40,no,5.5
+TRZ,Tiruchirappalli Intl,Tiruchirappalli,IN,10.7629,78.7177,no,no,40,no,5.5
+CNN,Kannur Intl,Kannur,IN,11.9163,75.5450,yes,no,40,no,5.5
+VGA,Vijayawada,Vijayawada,IN,16.5300,80.8049,yes,no,40,no,5.5
+TIR,Tirupati,Tirupati,IN,13.6320,79.5399,yes,no,40,no,5.5
+IXA,Maharaja Bir Bikram,Agartala,IN,23.8870,91.2404,no,no,40,no,5.5
+GOI,Dabolim,Goa,IN,15.3801,73.8333,yes,no,40,no,5.5
+GAY,Gaya,Gaya,IN,24.7443,84.9512,no,no,40,no,5.5

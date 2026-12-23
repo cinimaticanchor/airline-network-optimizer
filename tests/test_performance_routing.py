@@ -185,3 +185,19 @@ def test_point_in_polygon():
     assert pak.contains(24.9, 67.16)  # Karachi
     assert not pak.contains(*_ll("DEL"))
     assert not pak.contains(*_ll("DXB"))
+
+
+def test_no_airport_in_the_network_lies_inside_closed_airspace():
+    """An Indian airport near the border inside a closure outline cannot be routed
+    to at all. Amritsar, Jammu and Leh once were, when the outlines ran straight past
+    them."""
+    from anos.data.loaders import load_airports
+    from anos.performance.airspace import load_closures
+
+    inside = [
+        (code, name)
+        for code, airport in load_airports().items()
+        for name, closure in load_closures().items()
+        if closure.contains(airport.lat, airport.lon)
+    ]
+    assert inside == []

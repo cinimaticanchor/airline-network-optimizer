@@ -250,14 +250,9 @@ def fit_gravity(markets: list[Market], airports: dict[str, Airport]) -> GravityM
 
 
 def _region(o: Airport, d: Airport, foreign_region: dict[str, str]) -> str:
-    if o.is_domestic and d.is_domestic:
-        if o.iata in METROS and d.iata in METROS:
-            return "domestic_trunk"
-        if o.iata in LEISURE or d.iata in LEISURE:
-            return "domestic"
-        return "domestic_regional"
-    foreign = d.iata if o.is_domestic else o.iata
-    return foreign_region[foreign]
+    from anos.planning.demand_model import region_of
+
+    return region_of(o, d, foreign_region)
 
 
 def candidate_markets(
@@ -273,6 +268,10 @@ def candidate_markets(
     `MIN_SECTOR_KM` and predicted demand of at least `min_daily_demand` each way a
     day. The `limit` with the most demand are kept, to keep the solve tractable."""
     existing = {frozenset((m.origin, m.destination)) for m in markets}
+    # A city already served counts as served whichever of its airports a new pair
+    # names: Mumbai-Gatwick is not a new market beside Mumbai-Heathrow.
+    cities = getattr(gravity, "cities", None) or {}
+    served_cities = {frozenset((cities.get(m.origin, m.origin), cities.get(m.destination, m.destination))) for m in markets}
     foreign_region: dict[str, str] = {}
     for m in markets:
         for code in (m.origin, m.destination):
@@ -289,6 +288,8 @@ def candidate_markets(
         for b in codes[i + 1:]:
             o, d = airports[a], airports[b]
             if frozenset((a, b)) in existing or not (o.is_domestic or d.is_domestic):
+                continue
+            if frozenset((cities.get(a, a), cities.get(b, b))) in served_cities:
                 continue
             distance = _distance(o, d)
             if distance < MIN_SECTOR_KM:
@@ -318,7 +319,18 @@ def candidate_markets(
                     strategic=False,
                 )
             )
-    found.sort(key=lambda m: -m.base_daily_demand)
+    # Two airports in one city (Heathrow and Gatwick) would each claim the city's whole
+    # market: keep one candidate per city pair, at the airport the network already uses
+    # most.
+    used = Counter(code for m in markets for code in (m.origin, m.destination))
+    by_city_pair: dict[frozenset[str], Market] = {}
+    for m in found:
+        key = frozenset((cities.get(m.origin, m.origin), cities.get(m.destination, m.destination)))
+        held = by_city_pair.get(key)
+        rank = used[m.origin] + used[m.destination]
+        if held is None or rank > used[held.origin] + used[held.destination]:
+            by_city_pair[key] = m
+    found = sorted(by_city_pair.values(), key=lambda m: -m.base_daily_demand)
     return found[:limit]
 
 
@@ -451,11 +463,14 @@ def develop_routes(
     seed: int = 0,
     expected_value: bool = False,
     evaluation: int | None = None,
+    demand_model: str = "traffic",
 ) -> Development:
     """Solve the network as it is, then again with new routes on offer and every
     existing route held at its planned frequency or above. `model` is the
     `solve_network` model flags (the command line's defaults). The gravity model is
     always fitted to the full reference set; `markets` narrows the network solved.
+    `demand_model` is "traffic" -- DGCA market size times the airline's share
+    (`anos.planning.demand_model`) -- or "gravity", the gravity model above.
     With `scenarios` > 0 the fleet is also decided across that many sampled demand
     scenarios; with `expected_value` it is decided on the exact expected value
     (step 5 above). Either way every plan is then scored on `evaluation` fresh
@@ -464,6 +479,12 @@ def develop_routes(
     reference = load_markets()
     markets = markets if markets is not None else reference
     gravity = fit_gravity(reference, airports)
+    if demand_model == "traffic":
+        from anos.planning.demand_model import fit_traffic_model
+
+        gravity = fit_traffic_model(reference, airports, gravity)
+    elif demand_model != "gravity":
+        raise ValueError(f"unknown demand model {demand_model!r}: 'traffic' or 'gravity'")
     candidates = candidate_markets(
         reference, airports, gravity, min_daily_demand=min_daily_demand, limit=limit
     )
@@ -585,12 +606,24 @@ def render_development(dev: Development, marginal: list[tuple[str, float, float]
     `marginal_aircraft`."""
     g = dev.gravity
     base, grown, cautious = dev.base, dev.grown, dev.cautious
-    lines = [
-        "Demand for routes not flown today (gravity model, fitted to the existing markets)",
-        f"  fit: R-squared {g.in_sample_r2:.2f}; tested by leaving each market out, a prediction is",
-        f"  typically off by a factor of {g.typical_error_factor:.1f} either way. Fares: a factor of"
-        f" {math.exp(g.fare_log_error):.2f}.",
-        f"  {dev.candidates} candidate routes offered to the optimiser.",
+    if hasattr(g, "size"):
+        lines = [
+            "Demand for routes not flown today: DGCA market size x the airline's share",
+            f"  share fitted to {g.share.observations} markets: R-squared {g.in_sample_r2:.2f}; leaving each"
+            f" market out, a prediction is typically off by a factor of {g.typical_error_factor:.2f}.",
+            f"  market size from DGCA where anyone flies the pair; otherwise from a Poisson gravity"
+            f" model on {g.size.pairs} flown pairs, off by a factor of {math.exp(g.size.cv_log_error):.1f}.",
+            f"  {dev.candidates} candidate routes offered to the optimiser.",
+        ]
+    else:
+        lines = [
+            "Demand for routes not flown today (gravity model, fitted to the existing markets)",
+            f"  fit: R-squared {g.in_sample_r2:.2f}; tested by leaving each market out, a prediction is",
+            f"  typically off by a factor of {g.typical_error_factor:.1f} either way. Fares: a factor of"
+            f" {math.exp(g.fare_log_error):.2f}.",
+            f"  {dev.candidates} candidate routes offered to the optimiser.",
+        ]
+    lines += [
         "",
         "Per day                     today      with new routes   new routes at "
         f"{dev.ramp_up:.0%} of demand",
