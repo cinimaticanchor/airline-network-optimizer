@@ -145,7 +145,8 @@ def test_an_airport_seen_once_is_less_certain_than_delhi(gravity):
 
 
 def test_scenarios_are_reproducible_weighted_and_correlated_by_airport(gravity):
-    routes = candidate_markets(MARKETS, PORTS, gravity, limit=120)
+    # A pool wide enough to hold several Guwahati routes whichever way candidates rank.
+    routes = candidate_markets(MARKETS, PORTS, gravity, limit=400)
     first = gravity.sample_multipliers(routes, PORTS, 300, seed=3)
     again = gravity.sample_multipliers(routes, PORTS, 300, seed=3)
     assert first == again

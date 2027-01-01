@@ -70,6 +70,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -78,10 +79,16 @@ from anos.data.loaders import COORDINATED_HUBS, load_airports, load_markets
 from anos.models import Airport, Market, NetworkPlan, great_circle_km
 from anos.optimize.fleet_assignment import solve_network
 
+if TYPE_CHECKING:
+    from anos.planning.announcements import AnnouncedNetwork
+
 DAYS = 7
 METROS = frozenset({"DEL", "BOM", "BLR", "MAA", "HYD", "CCU"})
 LEISURE = frozenset({"GOX", "COK", "TRV"})
 MIN_SECTOR_KM = 300.0  # anything shorter goes by road or rail
+# A rough block time for ranking candidates: taxi and climb, then cruise.
+BLOCK_OVERHEAD_H = 0.5
+BLOCK_SPEED_KMH = 800.0
 LAMBDAS = (0.1, 0.3, 1.0, 3.0, 10.0)  # ridge shrinkage tried for the airport effects
 
 
@@ -266,17 +273,19 @@ def candidate_markets(
     """New markets worth considering: pairs of known airports that are not yet
     markets, with an Indian airport at one end, a sector of at least
     `MIN_SECTOR_KM` and predicted demand of at least `min_daily_demand` each way a
-    day. The `limit` with the most demand are kept, to keep the solve tractable."""
+    day. To keep the solve tractable, the `limit` that would earn most for an hour of
+    aircraft time -- demand times fare, over the round trip's block time -- are kept:
+    aircraft time is what the plan runs out of. (Kept by passengers instead, the list
+    filled with domestic routes the optimiser then turned down, and left out Dhaka
+    and Kathmandu, which it opens when offered.)"""
     existing = {frozenset((m.origin, m.destination)) for m in markets}
     # A city already served counts as served whichever of its airports a new pair
     # names: Mumbai-Gatwick is not a new market beside Mumbai-Heathrow.
+    from anos.planning.demand_model import foreign_regions
+
     cities = getattr(gravity, "cities", None) or {}
     served_cities = {frozenset((cities.get(m.origin, m.origin), cities.get(m.destination, m.destination))) for m in markets}
-    foreign_region: dict[str, str] = {}
-    for m in markets:
-        for code in (m.origin, m.destination):
-            if not airports[code].is_domestic:
-                foreign_region.setdefault(code, m.region)
+    foreign_region = foreign_regions(markets, airports)
 
     like: dict[str, list[Market]] = {}
     for m in markets:
@@ -294,31 +303,10 @@ def candidate_markets(
             distance = _distance(o, d)
             if distance < MIN_SECTOR_KM:
                 continue
-            international = not (o.is_domestic and d.is_domestic)
-            demand = gravity.demand(a, b, distance, international)
-            if demand < min_daily_demand:
+            candidate = _as_market(o, d, gravity, foreign_region, like, markets)
+            if candidate.base_daily_demand < min_daily_demand:
                 continue
-            # The Indian end first, as in markets.csv.
-            if not o.is_domestic:
-                o, d = d, o
-            region = _region(o, d, foreign_region)
-            peers = like.get(region) or markets
-            found.append(
-                Market(
-                    market_id=f"{o.iata}-{d.iata}",
-                    origin=o.iata,
-                    destination=d.iata,
-                    region=region,
-                    base_daily_demand=round(demand, 1),
-                    avg_fare_usd=round(gravity.fare(distance, international), 2),
-                    business_mix=round(sum(p.business_mix for p in peers) / len(peers), 2),
-                    competition_index=round(sum(p.competition_index for p in peers) / len(peers), 2),
-                    min_daily_freq=0,
-                    max_daily_freq=max(1, math.ceil(demand / 120.0)),
-                    seasonality_profile=Counter(p.seasonality_profile for p in peers).most_common(1)[0][0],
-                    strategic=False,
-                )
-            )
+            found.append(candidate)
     # Two airports in one city (Heathrow and Gatwick) would each claim the city's whole
     # market: keep one candidate per city pair, at the airport the network already uses
     # most.
@@ -330,8 +318,61 @@ def candidate_markets(
         rank = used[m.origin] + used[m.destination]
         if held is None or rank > used[held.origin] + used[held.destination]:
             by_city_pair[key] = m
-    found = sorted(by_city_pair.values(), key=lambda m: -m.base_daily_demand)
+    def per_hour(m: Market) -> float:
+        km = _distance(airports[m.origin], airports[m.destination])
+        return m.base_daily_demand * m.avg_fare_usd / (2.0 * (BLOCK_OVERHEAD_H + km / BLOCK_SPEED_KMH))
+
+    found = sorted(by_city_pair.values(), key=per_hour, reverse=True)
     return found[:limit]
+
+
+def _as_market(
+    o: Airport,
+    d: Airport,
+    gravity: GravityModel,
+    foreign_region: dict[str, str],
+    like: dict[str, list[Market]],
+    markets: list[Market],
+) -> Market:
+    """A market the airline does not have, as markets.csv would write it: demand and
+    fare from the model, everything else from markets of the same kind."""
+    distance = _distance(o, d)
+    international = not (o.is_domestic and d.is_domestic)
+    demand = gravity.demand(o.iata, d.iata, distance, international)
+    # The Indian end first, as in markets.csv.
+    if not o.is_domestic:
+        o, d = d, o
+    region = _region(o, d, foreign_region)
+    peers = like.get(region) or markets
+    return Market(
+        market_id=f"{o.iata}-{d.iata}",
+        origin=o.iata,
+        destination=d.iata,
+        region=region,
+        base_daily_demand=round(demand, 1),
+        avg_fare_usd=round(gravity.fare(distance, international), 2),
+        business_mix=round(sum(p.business_mix for p in peers) / len(peers), 2),
+        competition_index=round(sum(p.competition_index for p in peers) / len(peers), 2),
+        min_daily_freq=0,
+        max_daily_freq=max(1, math.ceil(demand / 120.0)),
+        seasonality_profile=Counter(p.seasonality_profile for p in peers).most_common(1)[0][0],
+        strategic=False,
+    )
+
+
+def market_for(
+    origin: str, destination: str, markets: list[Market], airports: dict[str, Airport], gravity: GravityModel
+) -> Market:
+    """One market the airline does not have yet, built as `candidate_markets` builds
+    its candidates -- for a route it has announced, say."""
+    from anos.planning.demand_model import foreign_regions
+
+    like: dict[str, list[Market]] = {}
+    for m in markets:
+        like.setdefault(m.region, []).append(m)
+    return _as_market(
+        airports[origin], airports[destination], gravity, foreign_regions(markets, airports), like, markets
+    )
 
 
 def held_at(markets: list[Market], plan: NetworkPlan) -> list[Market]:
@@ -399,6 +440,14 @@ class Development:
     scored: list[Scored] = field(default_factory=list)
     route_confidence: dict[str, float] = field(default_factory=dict)
     stochastic_routes: list[NewRoute] = field(default_factory=list)
+    baseline: AnnouncedNetwork | None = None  # the announced network planned from, if any
+    candidate_ids: list[str] = field(default_factory=list)
+
+    @property
+    def recommended(self) -> NetworkPlan:
+        """The plan to act on: decided on the exact expected value, or across scenarios,
+        or on the point forecast."""
+        return self.expected or self.stochastic or self.grown
 
     def utilisation(self, plan: NetworkPlan) -> dict[str, float]:
         return {
@@ -464,6 +513,7 @@ def develop_routes(
     expected_value: bool = False,
     evaluation: int | None = None,
     demand_model: str = "traffic",
+    baseline: AnnouncedNetwork | None = None,
 ) -> Development:
     """Solve the network as it is, then again with new routes on offer and every
     existing route held at its planned frequency or above. `model` is the
@@ -474,7 +524,10 @@ def develop_routes(
     With `scenarios` > 0 the fleet is also decided across that many sampled demand
     scenarios; with `expected_value` it is decided on the exact expected value
     (step 5 above). Either way every plan is then scored on `evaluation` fresh
-    scenarios (default: twice `scenarios`, at least 30)."""
+    scenarios (default: twice `scenarios`, at least 30). With a `baseline` -- the
+    airline's announced network, `anos.planning.announcements.announced_network` --
+    today is that network as announced rather than the model's re-plan of
+    markets.csv, and new routes are those it does not have."""
     airports = load_airports()
     reference = load_markets()
     markets = markets if markets is not None else reference
@@ -485,13 +538,21 @@ def develop_routes(
         gravity = fit_traffic_model(reference, airports, gravity)
     elif demand_model != "gravity":
         raise ValueError(f"unknown demand model {demand_model!r}: 'traffic' or 'gravity'")
+    caps = baseline.slot_caps if baseline is not None else None
     candidates = candidate_markets(
-        reference, airports, gravity, min_daily_demand=min_daily_demand, limit=limit
+        baseline.markets if baseline is not None else reference,
+        airports, gravity, min_daily_demand=min_daily_demand, limit=limit,
     )
 
-    base = solve_network(target, markets=markets, **model)
+    if baseline is not None:
+        markets = baseline.today()
+        base = solve_network(
+            target, markets=markets, frequency_ceilings=baseline.ceilings(), slot_caps=caps, **model
+        )
+    else:
+        base = solve_network(target, markets=markets, **model)
     held = held_at(markets, base)
-    grown = solve_network(target, markets=held + candidates, **model)
+    grown = solve_network(target, markets=held + candidates, slot_caps=caps, **model)
     # Both later solves start from the plan made on the point forecast: it is
     # feasible for each, so neither can come back worse than it.
     cautious = solve_network(
@@ -499,6 +560,7 @@ def develop_routes(
         markets=held
         + [replace(c, base_daily_demand=c.base_daily_demand * ramp_up) for c in candidates],
         start_weekly_trips=grown.weekly_trips(),
+        slot_caps=caps,
         **model,
     )
 
@@ -533,7 +595,7 @@ def develop_routes(
         ]
         expected = solve_network(
             target, markets=held + at_mean, forecast_sd=spread,
-            start_weekly_trips=grown.weekly_trips(), **model,
+            start_weekly_trips=grown.weekly_trips(), slot_caps=caps, **model,
         )
     if scenarios > 0:
         draws = gravity.sample_multipliers(candidates, airports, scenarios, seed=seed)
@@ -544,7 +606,7 @@ def develop_routes(
         )
         stochastic = solve_network(
             target, markets=offered, demand_scenarios=draws, risk_aversion=risk_aversion,
-            start_weekly_trips=grown.weekly_trips(), params=Params(raw=raw), **model,
+            start_weekly_trips=grown.weekly_trips(), params=Params(raw=raw), slot_caps=caps, **model,
         )
     recommended = expected if expected is not None else stochastic
     if deciding:
@@ -558,7 +620,7 @@ def develop_routes(
         for label, plan in plans:
             judged = solve_network(
                 target, markets=offered, demand_scenarios=fresh,
-                fixed_weekly_trips=plan.weekly_trips(), **model,
+                fixed_weekly_trips=plan.weekly_trips(), slot_caps=caps, **model,
             )
             scored.append(_score(label, plan, judged, today))
             if plan is recommended:
@@ -593,6 +655,8 @@ def develop_routes(
         scored=scored,
         route_confidence=confidence,
         stochastic_routes=stochastic_routes,
+        baseline=baseline,
+        candidate_ids=[c.market_id for c in candidates],
     )
 
 
@@ -623,6 +687,14 @@ def render_development(dev: Development, marginal: list[tuple[str, float, float]
             f" {math.exp(g.fare_log_error):.2f}.",
             f"  {dev.candidates} candidate routes offered to the optimiser.",
         ]
+    if dev.baseline is not None:
+        b = dev.baseline
+        lines += [
+            f"  today is Air India's announced network on {b.day}: {len(b.pinned)} routes at their"
+            f" published frequency, {len(b.kept)} flown at an unpublished one, {len(b.dropped)} suspended;"
+            f" {len(b.added)} announced routes added to markets.csv"
+            + (f"; not modelled: {', '.join(b.unmodelled)}" if b.unmodelled else "") + ".",
+        ]
     lines += [
         "",
         "Per day                     today      with new routes   new routes at "
@@ -636,7 +708,8 @@ def render_development(dev: Development, marginal: list[tuple[str, float, float]
     ):
         lines.append(f"  {label:<24}{value(base):>10}{value(grown):>18}{value(cautious):>20}")
     for hub in COORDINATED_HUBS:
-        cap = load_airports()[hub].daily_slot_cap
+        caps = dev.baseline.slot_caps if dev.baseline is not None else {}
+        cap = round(caps.get(hub, load_airports()[hub].daily_slot_cap))
         worth = grown.slot_values_usd.get(hub)
         note = f"   of {cap}" + (f"; full -- one more slot worth ${worth / 1e3:,.1f}k a day" if worth else "")
         lines.append(
@@ -666,7 +739,7 @@ def render_development(dev: Development, marginal: list[tuple[str, float, float]
     if dev.scored:
         lines += [
             "",
-            f"Every plan scored on {dev.evaluation_count} demand scenarios drawn from the gravity"
+            f"Every plan scored on {dev.evaluation_count} demand scenarios drawn from the demand"
             " model's posterior",
             "  (routes sharing an airport rise and fall together; no plan was made on these)",
             f"  {'plan made':<30}{'expected result':>16}{'worst fifth':>13}{'beats today':>13}{'markets':>9}",

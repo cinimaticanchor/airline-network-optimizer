@@ -212,6 +212,7 @@ def _build(
     risk_aversion: float = 0.0,
     tail: float = 0.2,
     forecast_sd: dict[str, float] | None = None,
+    ceilings: dict[str, float] | None = None,
 ) -> _Programme:
     """Build the programme. `relax` drops integrality, leaving its linear relaxation.
 
@@ -290,6 +291,8 @@ def _build(
         daily = {t: (step / DAYS) * prog.units[(mid, t)] for t in eligible}
         frequency = mathopt.fast_sum(daily.values())
         model.add_linear_constraint(frequency <= market.max_daily_freq)
+        if ceilings and mid in ceilings:
+            model.add_linear_constraint(frequency <= ceilings[mid])
         floor = floors[mid]
         if floor > 0:
             if soft_floors:
@@ -749,6 +752,7 @@ def decide_fleet(
     tail: float = 0.2,
     start_weekly_trips: dict[tuple[str, str], int] | None = None,
     forecast_sd: dict[str, float] | None = None,
+    ceilings: dict[str, float] | None = None,
     backend: str = "AUTO",
 ) -> tuple[FleetDecision, ShadowPrices | None] | None:
     """Choose every market's frequency and types to maximise revenue less trip cost.
@@ -767,7 +771,8 @@ def decide_fleet(
     across every demand scenario, and `risk_aversion` weights the worst `tail` of
     them. `start_weekly_trips` is a schedule to start from -- typically the plan made
     on the point forecast. The answer is never worse than it, whatever the solver
-    manages in the time it has.
+    manages in the time it has. `ceilings` caps chosen markets' daily frequency below
+    their `max_daily_freq` -- with floors at the same figure, it pins a schedule.
     """
     spec = {
         "markets": markets,
@@ -788,6 +793,7 @@ def decide_fleet(
         "risk_aversion": risk_aversion,
         "tail": tail,
         "forecast_sd": forecast_sd,
+        "ceilings": ceilings,
     }
     prog = _build(**spec, relax=False)
 
@@ -831,6 +837,7 @@ def evaluate_frequencies(weekly_trips: dict[tuple[str, str], int], **spec) -> Fl
     spec.setdefault("risk_aversion", 0.0)
     spec.setdefault("tail", 0.2)
     spec.setdefault("forecast_sd", None)
+    spec.setdefault("ceilings", None)
     prog = _build(**spec, relax=True)
     for key, var in prog.units.items():
         units = weekly_trips.get(key, 0) / prog.step
@@ -854,6 +861,7 @@ def shadow_prices(**spec) -> ShadowPrices | None:
     spec.setdefault("risk_aversion", 0.0)
     spec.setdefault("tail", 0.2)
     spec.setdefault("forecast_sd", None)
+    spec.setdefault("ceilings", None)
     return _shadow_prices(spec, None, spec["params"])
 
 

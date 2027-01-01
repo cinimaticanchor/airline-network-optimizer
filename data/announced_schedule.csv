@@ -1,0 +1,74 @@
+# Air India's announced international schedule: what it has said it flies, will fly,
+# or has stopped flying, route by route, with the announcement each row comes from.
+#
+# route      -- as markets.csv names routes, the Indian end first.
+# weekly     -- round trips a week from `effective`; blank where the airline has not
+#               published a figure (the route is flown, the frequency is unknown).
+# aircraft   -- as announced: a type, or the family the airline named.
+# effective  -- first day the row applies. For the December 2026 Mumbai expansion it
+#               is the airline's "operations to commence by" date, with Q2 FY28 read
+#               as its last day, 2027-09-30.
+# until      -- last day, for seasonal or ending service; blank if open-ended.
+# change     -- operating (flown when announced), new, increase, seasonal, suspended,
+#               ended. Suspended and ended rows carry weekly 0.
+# announced  -- date of the announcement or report the row comes from.
+# source     -- where it was read. The airline's own newsroom (airindia.com) did not
+#               load from here in January 2027; where a release is cited, its content
+#               was read in the trade-press reports of it, which are cited beside it.
+#
+# Retrieved 2026-12 to 2027-01. Dates are subject to regulatory approval and aircraft
+# delivery, as the airline says. anos.planning.announcements reads this file.
+route,weekly,aircraft,effective,until,change,announced,source
+BOM-LHR,14,widebody,2026-12-24,,operating,2026-12-24,https://www.airindia.com/in/en/newsroom/press-release/air-india-to-undertake-major-expansion-of-international-operations-from-mumbai.html ; https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-LHR,21,787/777/350,2027-04-10,,increase,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-EWR,3,B787-9,2027-01-09,,operating,2026-12-23,https://www.airindia.com/in/en/newsroom/press-release/air-india-to-introduce-brand-new-b787-9-aircraft-on-all-mumbai-new-york-flights.html ; https://livefromalounge.com/air-india-to-deploy-brand-new-boeing-787-9-aircraft-on-all-mumbai-new-york-jfk-newark-flights-from-january-9-2027/
+BOM-EWR,7,787/777/350,2027-04-10,,increase,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-JFK,7,B787-9,2027-01-09,,operating,2026-12-23,https://livefromalounge.com/air-india-to-deploy-brand-new-boeing-787-9-aircraft-on-all-mumbai-new-york-jfk-newark-flights-from-january-9-2027/
+BOM-CDG,7,787/777/350,2027-04-10,,new,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-AMS,7,787/777/350,2027-04-10,,new,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-MEL,7,787/777/350,2027-04-10,,new,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-SYD,7,787/777/350,2027-09-30,,new,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-ZRH,4,787/777/350,2027-04-10,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-MXP,4,787/777/350,2027-04-10,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-TLV,5,787/777/350,2027-04-10,,new,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-HKG,7,787/777/350,2027-04-10,,new,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-MAN,5,787/777/350,2027-09-30,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-MUC,5,787/777/350,2027-09-30,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-JNB,4,787/777/350,2027-09-30,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-MNL,7,787/777/350,2027-04-10,,new,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-DAC,7,A320/A321,2026-12-24,,operating,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-DAC,14,A320/A321,2027-04-10,,increase,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-HKT,14,A320/A321,2027-04-10,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-KTM,14,A320/A321,2027-04-10,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-KUL,14,A320/A321,2027-04-10,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-DPS,7,A320/A321,2027-04-10,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-HAN,7,A320/A321,2027-04-10,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-SGN,7,A320/A321,2027-04-10,,new,2026-12-24,https://livefromalounge.com/air-india-plans-significant-long-haul-expansion-out-of-mumbai/
+BOM-FRA,,,2026-12-24,,operating,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-SIN,,,2026-12-24,,operating,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-BKK,,,2026-12-24,,operating,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-CMB,,,2026-12-24,,operating,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-DXB,,,2026-12-24,,operating,2026-12-24,https://onemileatatime.com/news/air-india-mumbai-expansion/
+BOM-HND,,B787-9,2026-06-15,,new,2026-03-05,https://www.airindia.com/in/en/newsroom/press-release/Air-India-expands-Asia-footprint-with-new-routes-to-Vietnam-and-Japan.html ; https://aviationa2z.com/index.php/2026/03/05/air-india-adds-two-new-international-flight-routes-for-summer-2026/
+BOM-YYZ,3,B777-300ER,2026-10-25,2027-03-26,seasonal,2026-08-01,https://www.airindia.com/in/en/newsroom/press-release/Air-India-expands-service-to-Canada-for-winter-season-with-new-Mumbai-Toronto-flights-begins-operating-brand-new-B787-9-on-Delhi-Toronto-flights.html ; https://livefromalounge.com/air-india-launches-mumbai-toronto-non-stop-flights-adds-a-new-direct-link-to-canada/
+DEL-YYZ,10,B787-9/B777-300ER,2026-08-01,,increase,2026-08-01,https://livefromalounge.com/air-india-announces-massive-upgrade-to-international-routes-including-canada-the-uk-and-australia/
+DEL-YVR,7,B777-300ER,2026-11-18,,operating,2026-11-18,https://www.voldeluxe.com/journal/air-india-nonstop-flights-usa-canada-to-india-routes
+DEL-JFK,7,A350-900,2026-11-18,,operating,2026-11-18,https://www.voldeluxe.com/journal/air-india-nonstop-flights-usa-canada-to-india-routes
+DEL-EWR,4,A350-900,2026-11-18,,operating,2026-11-18,https://www.voldeluxe.com/journal/air-india-nonstop-flights-usa-canada-to-india-routes
+DEL-SFO,,B777-300ER,2026-11-18,,operating,2026-11-18,https://www.voldeluxe.com/journal/air-india-nonstop-flights-usa-canada-to-india-routes
+DEL-ORD,0,,2026-06-01,,suspended,2026-11-18,https://www.voldeluxe.com/journal/air-india-nonstop-flights-usa-canada-to-india-routes
+DEL-IAD,0,,2025-09-01,,suspended,2026-11-18,https://www.voldeluxe.com/journal/air-india-nonstop-flights-usa-canada-to-india-routes
+BOM-SFO,0,,2026-03-01,,ended,2026-11-18,https://www.voldeluxe.com/journal/air-india-nonstop-flights-usa-canada-to-india-routes
+BLR-SFO,0,,2026-03-01,,ended,2026-11-18,https://www.voldeluxe.com/journal/air-india-nonstop-flights-usa-canada-to-india-routes
+DEL-CPH,0,,2026-10-25,,ended,2026-10-01,https://livefromalounge.com/air-india-cuts-four-european-routes-as-winter-schedule-changes-take-effect/
+ATQ-LGW,0,,2026-10-25,,ended,2026-10-01,https://livefromalounge.com/air-india-cuts-four-european-routes-as-winter-schedule-changes-take-effect/
+DEL-VIE,0,,2026-10-31,,ended,2026-10-01,https://livefromalounge.com/air-india-cuts-four-european-routes-as-winter-schedule-changes-take-effect/
+DEL-BHX,0,,2026-11-04,,ended,2026-10-01,https://livefromalounge.com/air-india-cuts-four-european-routes-as-winter-schedule-changes-take-effect/
+DEL-SYD,11,,2026-12-15,,increase,2026-11-30,https://www.sydneyairport.com.au/corporate/media/corporate-newsroom/sydney-airport-welcomes-air-india-expansion ; https://livefromalounge.com/air-india-cuts-four-european-routes-as-winter-schedule-changes-take-effect/
+DEL-MEL,7,B777-300ER,2026-07-01,,increase,2026-02-17,https://livefromalounge.com/air-india-announces-massive-upgrade-to-international-routes-including-canada-the-uk-and-australia/
+DEL-KIX,4,,2027-02-01,,new,2026-10-01,https://livefromalounge.com/air-india-cuts-four-european-routes-as-winter-schedule-changes-take-effect/
+DEL-HND,,B787-9,2026-02-14,,operating,2026-02-17,https://livefromalounge.com/air-india-announces-massive-upgrade-to-international-routes-including-canada-the-uk-and-australia/
+DEL-ICN,6,,2026-03-29,,increase,2026-02-17,https://livefromalounge.com/air-india-announces-massive-upgrade-to-international-routes-including-canada-the-uk-and-australia/
+DEL-PVG,5,,2026-03-29,,increase,2026-02-17,https://livefromalounge.com/air-india-announces-massive-upgrade-to-international-routes-including-canada-the-uk-and-australia/
+DEL-HAN,,A320neo,2026-05-01,,new,2026-03-05,https://www.airindia.com/in/en/newsroom/press-release/Air-India-expands-Asia-footprint-with-new-routes-to-Vietnam-and-Japan.html ; https://aviationa2z.com/index.php/2026/03/05/air-india-adds-two-new-international-flight-routes-for-summer-2026/
+MAA-SIN,,,2026-09-01,,operating,2026-08-07,https://aviationa2z.com/index.php/2026/08/07/air-india-to-restore-flights-from-september/

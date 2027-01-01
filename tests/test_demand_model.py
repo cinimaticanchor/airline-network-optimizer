@@ -14,9 +14,11 @@ from anos.planning.demand_model import (
     compare_with_gravity,
     fit_size_model,
     fit_traffic_model,
+    foreign_regions,
     load_city_pair_traffic,
     load_dgca_cities,
     region_of,
+    unsteady_pairs,
 )
 from anos.planning.route_development import candidate_markets, fit_gravity
 
@@ -152,3 +154,36 @@ def test_the_new_model_predicts_unseen_markets_and_unseen_airports_better():
     assert traffic.loo_log_error < gravity.loo_log_error
     assert traffic.airport_out_log_error < 0.8 * gravity.airport_out_log_error
     assert 0.65 < traffic.interval_coverage < 0.95
+
+
+# -- steadiness and regions --------------------------------------------------------------------
+
+
+def test_a_service_that_shrank_is_not_taken_for_the_market(model):
+    """Mumbai-Melbourne carried 90 a day each way in 2024 and 24 in 2025. Averaged, it
+    looked smaller than Mumbai-Sydney, which nobody flies."""
+    unsteady = unsteady_pairs()
+    assert frozenset(("MELBOURNE", "MUMBAI")) in unsteady
+    assert frozenset(("DELHI", "MUMBAI")) not in unsteady
+    melbourne, _ = model.market_size("BOM", "MEL")
+    sydney, _ = model.market_size("BOM", "SYD")
+    assert melbourne > 0.5 * sydney
+    assert melbourne >= unsteady[frozenset(("MELBOURNE", "MUMBAI"))]
+
+
+def test_every_foreign_airport_gets_a_region():
+    regions = foreign_regions(MARKETS, PORTS)
+    assert {c for c, a in PORTS.items() if not a.is_domestic} <= set(regions)
+    assert regions["MAN"] == "longhaul_europe"  # as London, in the same country
+    assert regions["KIX"] == regions["NRT"]
+    assert regions["JNB"] == "longhaul_europe"  # the nearest analogue, not the Gulf
+
+
+def test_the_mumbai_routes_air_india_announced_are_offered(model):
+    """Ranked by passengers, Dhaka and Kathmandu fell outside the 120 routes offered;
+    ranked by revenue per aircraft-hour, all but Ho Chi Minh City are in."""
+    offered = {c.market_id for c in candidate_markets(MARKETS, PORTS, model, limit=120)}
+    announced = {"BOM-CDG", "BOM-AMS", "BOM-MEL", "BOM-SYD", "BOM-ZRH", "BOM-MXP", "BOM-TLV", "BOM-HKG",
+                 "BOM-MAN", "BOM-MUC", "BOM-JNB", "BOM-MNL", "BOM-DAC", "BOM-HKT", "BOM-KTM", "BOM-KUL",
+                 "BOM-DPS", "BOM-HAN"}
+    assert announced <= offered

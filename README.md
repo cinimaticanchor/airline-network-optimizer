@@ -42,7 +42,7 @@ In VS Code: open the folder, pick `.venv/bin/python` as the interpreter, then us
 | `anos unit-costs` | Cost per seat-km by stage length, against IndiGo's published unit costs |
 | `anos backtest` | The frequencies the model chooses against Air India's published schedule |
 | `anos figures` | Every figure this README quotes about the plan, measured in one run (`--hubs DEL,BOM` adds one-stop connections) |
-| `anos develop` | What the idle fleet should fly: new routes and added frequency, with nothing cut (`--expected-value` decides on the exact expected value over each route's forecast spread; `--scenarios N` adds a scenario-based, optionally risk-averse plan) |
+| `anos develop` | What the idle fleet should fly: new routes and added frequency, with nothing cut (`--expected-value` decides on the exact expected value over each route's forecast spread; `--scenarios N` adds a scenario-based, optionally risk-averse plan; `--announced` starts from Air India's announced network, and `--known-on D` plans blind to later announcements and scores the plan against them) |
 
 Useful flags: `--probabilistic` risk-adjusts delivery dates by programme confidence;
 `--month N` applies a different month's seasonality (and winds) to the same fleet;
@@ -728,6 +728,108 @@ summer 2026 the airline temporarily cut much of its long-haul network, citing fu
 prices and airspace restrictions; the figures used are the planned frequencies it
 returned to.
 
+## Against what Air India announced
+
+On 24 December 2026 Air India announced it would more than double international
+flying from Mumbai: 14 new destinations by 10 April 2027, four more by September,
+and more London, Newark and Dhaka -- 21 route changes in all, put down to the closure
+of Pakistan's airspace, Mumbai's position for westbound flying and about a dozen
+widebodies arriving in 2027, with nothing taken from Delhi. That is a test nobody set
+up: the model had planned the same question before the announcement existed.
+
+**What it took to make the test fair.** `data/announced_schedule.csv` records the
+airline's 2026 announcements route by route -- 53 rows, each with its source: the
+Mumbai expansion, all Mumbai-New York flights on new B787-9s, Mumbai-Tokyo Haneda,
+Delhi-Hanoi, Delhi-Osaka, Delhi-Sydney to 11 a week, Mumbai-Toronto for the winter,
+and the routes it stopped (Delhi-Chicago, -Washington, -Vienna, -Copenhagen,
+-Birmingham; Mumbai- and Bengaluru-San Francisco). `anos develop --announced` plans
+from that network instead of the model's own re-plan of `markets.csv`: routes with a
+published frequency are pinned to it, suspended ones dropped, and announced routes
+not in `markets.csv` added with demand from the DGCA model. `--known-on DATE` counts
+only what was announced by then and sets the plan against everything announced
+after. Eight airports were added for the destinations (Manchester, Johannesburg,
+Manila, Phuket, Bali, Hanoi, Ho Chi Minh City, Osaka), the DGCA extract rebuilt for
+them (`scripts/extract_dgca_city_pairs.py`, which reproduces the earlier extract
+exactly), and three faults the first comparison exposed were fixed:
+
+| Fault | Effect | Fix |
+|---|---|---|
+| Candidate routes were the 120 with the most passengers | Domestic routes the optimiser always turned down filled the list; Dhaka ranked 147th and Kathmandu 301st, never offered | Ranked by revenue per hour of aircraft time, the resource the plan runs out of; all of the airline's new Mumbai destinations but Ho Chi Minh City are now offered |
+| A service flown only briefly was taken for the market | Mumbai-Melbourne (90 a day in 2024, 24 in 2025) came out at 57 a day, smaller than Mumbai-Sydney that nobody flies | A pair not flown steadily both years is sized at the larger of its best year and the gravity estimate (226 of 748 pairs); out-of-sample error unchanged (x1.36, x1.38) |
+| The fleet had widebodies the airline will not have | 19 direct-order A350-900s were due through 2027; the airline's 2027 deliveries are eight A350-1000s and five B787-9s. April 2027 had 65.8 flyable widebodies; it is 57.7 | Orders re-timed to the airline's guidance: 66 widebodies at the end of 2026, 78 at the end of 2027 |
+
+**The blind test.** Planned for 30 September 2027 on what was known by 23 December,
+with the hub slots the airline went on to use (the question is where to fly, not how
+much), on the exact expected value (`anos develop --date 2027-09-30 --announced
+--known-on 2026-12-23 --expected-value`):
+
+| Agrees (15) | announced | planned | | Differs (6) | announced | planned |
+|---|---|---|---|---|---|---|
+| London | 14 -> 21 | 21 | | Amsterdam | 7 | 3 |
+| Dhaka | 7 -> 14 | 14 | | Newark | 3 -> 7 | 3 |
+| Paris | 7 | 4 | | Melbourne | 7 | 0 |
+| Hong Kong | 7 | 21 | | Sydney | 7 | 0 |
+| Kuala Lumpur | 14 | 20 | | Zurich | 4 | 0 |
+| Tel Aviv | 5 | 14 | | Ho Chi Minh City | 7 | not offered |
+| Manila | 7 | 21 | | | | |
+| Phuket, Kathmandu | 14, 14 | 14, 14 | | | | |
+| Bali, Hanoi | 7, 7 | 14, 14 | | | | |
+| Manchester, Johannesburg | 5, 4 | 6, 6 | | | | |
+| Munich, Milan | 5, 4 | 3, 3 | | | | |
+
+(Round trips a week; "agrees" means the plan moved the route the airline's way by at
+least half as far.) Against the first comparison, made before these changes -- 9 of
+the 14 routes it could judge, with 7 destinations missing altogether -- this is 15 of
+21, every one of them now judged. Two patterns remain. Where the airline puts a
+widebody on a 4,000-5,000 km route daily (Hong Kong, Manila, Tel Aviv), the model
+flies a narrowbody two or three times as often: its widebodies are fully used, and
+its spare hours are A320neos. And it still declines Melbourne, Sydney and Zurich.
+It also wanted Mumbai routes the airline did not announce: Riyadh, Seoul, Tokyo
+Narita beside Haneda, Osaka, Vienna, Copenhagen and Birmingham.
+
+**Why it still declines Melbourne, Sydney and Zurich -- and a correction.** After the
+first comparison the model's frequency curve was named as the main cause: demand is
+quoted at twice daily and falls almost in proportion below it, so Zurich four times a
+week was credited with 38% of its forecast. That curve is not simply wrong. It
+matches the airline's own Mumbai-New York JFK: at seven a week it expects 275
+passengers a day each way, and DGCA counted 236 flown in 2025. What the model lacks
+is the reason a hub airline flies these routes: passengers connecting at Mumbai --
+from Dhaka and Kathmandu to Europe, from Europe to Australia. Route development
+counts only passengers starting or ending in Mumbai. Forced in at the airline's
+frequencies, Zurich and Melbourne each cover their own costs and displace routes
+worth more; with connecting demand they might not.
+
+**The forward plan: everything announced, then the idle fleet.** Starting from the
+network as announced for 30 September 2027, Mumbai expansion included (`anos develop
+--date 2027-09-30 --announced --expected-value`):
+
+| Per day | As announced | With new routes (expected value) |
+|---|---|---|
+| Operating result | $2.91M | $8.93M (worst fifth of scenarios $8.15M) |
+| A320neo hours used | 28% | 100% |
+| B737 MAX 8 hours used | 32% | 98% |
+| B777-300ER hours used | 45% | 100% |
+| Markets served | 96 | 192 |
+
+The 96 new routes are mostly narrowbody flying to the Gulf and South-East Asia from
+South Indian and secondary cities (Kochi, Chennai, Hyderabad, Bengaluru, Kozhikode
+and Tiruchirappalli to Abu Dhabi, Doha, Jeddah, Singapore and Kuala Lumpur), plus
+Delhi-Manila, Delhi-Phuket and Delhi-Ho Chi Minh City, and Delhi-Johannesburg and
+Delhi-Manchester on widebodies. It would also fly more of what the airline
+announced: Mumbai-Hong Kong and -Manila to three a day, Tel Aviv to two, Delhi-JFK to
+two. With the fleet re-timed, every widebody type is now worth buying -- one more
+B787-9 earns $56.8k a day against $34k of ownership, an A350-1000 $69.7k against $45k
+-- as is the A321XLR ($75.8k against $15k). The expected-value plan beats the point
+forecast by $0.05M a day (standard error $0.02M); planning on 60% of demand loses
+$0.94M a day.
+
+**Read the size of that jump with care.** Most of the $6M a day comes from
+narrowbodies the model has idle: `markets.csv` holds about two-thirds of the
+airline's domestic flying at Delhi and half at Mumbai, so "as announced" leaves
+A320neos standing that in reality fly routes the model does not have; and the
+narrowbody order book it counts is shared with Air India Express, which already flies
+many of these Gulf routes. The ranking of routes is the result; the total is not.
+
 ---
 
 ## Data
@@ -738,7 +840,8 @@ Everything in `data/` is a **Tier-1 public-source proxy**, not a system of recor
 |---|---|---|
 | `fleet.yaml` | In-service fleet, order book, retirements, retrofits | Air India monthly fleet disclosure, OEM order books |
 | `aircraft_types.yaml` | Seats, range, burn, turn times, maintenance intervals | Manufacturer specs, published maintenance benchmarks |
-| `airports.csv` | 83 airports with coordinates, slot caps, curfews | Published airport data; Delhi and Mumbai slot caps from the airline's scheduled departures (see the file's header); the 24 added for route development from OurAirports (public domain) |
+| `airports.csv` | 91 airports with coordinates, slot caps, curfews | Published airport data; Delhi and Mumbai slot caps from the airline's scheduled departures (see the file's header); the 32 added for route development and the airline's announcements from OurAirports (public domain) |
+| `announced_schedule.csv` | Air India's 2026 route announcements: frequency, aircraft, dates, one source each | Air India press releases as reported by the trade press (Live from a Lounge, One Mile at a Time, Aviation A2Z, Sydney Airport, Vol de Luxe) |
 | `markets.csv` | 101 O&D markets with demand, fare and competition estimates | DGCA traffic statistics, published schedules, fare sampling |
 | `cost_params.yaml` | Fuel, charges, demand behaviour, solver settings | ATF notifications, published tariff schedules |
 | `aircraft_performance.yaml` | Mass limits, tank capacity, design-range points, mission policy | Manufacturer airport-planning data and type pages |
@@ -762,6 +865,16 @@ figures here move every month.
 
 These errors were found and fixed. If you kept numbers from earlier runs, these are
 the ones to discard:
+
+- **The fleet had about eight widebodies too many in 2027.** `fleet.yaml` delivered
+  19 direct-order A350-900s by the end of 2027; Air India's announced 2027 deliveries
+  are eight A350-1000s and five B787-9s, and no A350-900. Every plan for 2027 had
+  more long-haul capacity than the airline will -- 65.8 flyable widebodies in April
+  2027 where there will be about 57.7. Route development and fleet-purchase answers
+  for 2027 from before January 2027 should be rerun.
+- **The frequency curve was blamed for the Melbourne and Zurich misses too quickly.**
+  See "Against what Air India announced": it matches the airline's own New York
+  traffic; the missing piece is connecting demand on new routes.
 
 - **Seat counts were generic, not Air India's.** The A321neo was planned at 222
   seats (it is 188), the A320neo at 180 (164), the A350-1000 at 395 (about 325).
@@ -905,11 +1018,13 @@ src/anos/
   planning/backtest.py        The model's frequencies against the published schedule
   planning/route_development.py  Gravity-model demand for routes not flown; new routes for the idle fleet
   planning/demand_model.py    Demand from DGCA traffic: market size (Poisson gravity) x the airline's share
+  planning/announcements.py   Air India's announced schedule: the network to plan from, and the test
   report/html_report.py       Self-contained HTML report: charts, route map, tables
   report/geo.py               Map projection and land outlines for the route map
   report/figures.py           Every figure this README quotes, measured from the model
   cli.py                      Command line interface
-tests/                        555 tests
+tests/                        569 tests
+scripts/extract_dgca_city_pairs.py  Rebuilds the DGCA extract from the open dataset
 ```
 
 ## Tests

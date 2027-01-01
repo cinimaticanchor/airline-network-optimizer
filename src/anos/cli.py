@@ -962,15 +962,45 @@ def cmd_develop(args: argparse.Namespace) -> int:
         "routes winning\nonly part of their predicted demand. Every existing route is held at "
         "its planned frequency or above.\n"
     )
+    baseline, changes = None, {}
+    if args.announced or args.known_on:
+        from anos.data.loaders import load_airports, load_markets
+        from anos.planning.announcements import (
+            announced_network,
+            announcement_changes,
+            load_announcements,
+        )
+        from anos.planning.demand_model import fit_traffic_model
+        from anos.planning.route_development import fit_gravity
+
+        airports, reference = load_airports(), load_markets()
+        demand = fit_gravity(reference, airports)
+        if args.demand_model == "traffic":
+            demand = fit_traffic_model(reference, airports, demand)
+        baseline = announced_network(args.date, reference, airports, demand, known_on=args.known_on)
+        if args.known_on:
+            # Planned as if before the later announcements, but with the hub slots the
+            # airline went on to use: the test is where it flies, not how much.
+            baseline.slot_caps = announced_network(args.date, reference, airports, demand).slot_caps
+            later = sorted({a.announced for a in load_announcements() if a.announced > args.known_on})
+            for day in later:
+                changes.update(announcement_changes(day, by=args.date))
     try:
         dev = develop_routes(
             args.date, model=_model_kwargs(args), ramp_up=args.ramp_up, limit=args.candidates,
             scenarios=args.scenarios, risk_aversion=args.risk_aversion,
-            expected_value=args.expected_value, demand_model=args.demand_model,
+            expected_value=args.expected_value, demand_model=args.demand_model, baseline=baseline,
         )
     except (InfeasibleNetworkError, KeyError) as exc:
         return _solve_failed("No feasible plan", exc)
     print(render_development(dev, dev.grown.marginal_aircraft(load_aircraft_types())))
+    if changes:
+        from anos.planning.announcements import compare, render_comparison
+
+        offered = set(dev.candidate_ids) | {m.market_id for m in baseline.markets}
+        unmodelled = {r for r in changes if any(c not in load_airports() for c in r.split("-"))}
+        print()
+        print(render_comparison(compare(dev.recommended, changes, offered), unmodelled))
     print()
     return 0
 
@@ -1315,7 +1345,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_develop.add_argument(
         "--candidates", type=int, default=120,
-        help="how many candidate routes, by predicted demand, to offer (default 120)",
+        help="how many candidate routes, by revenue per aircraft-hour, to offer (default 120)",
     )
     p_develop.add_argument(
         "--ramp-up", type=float, default=0.6,
@@ -1339,6 +1369,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_develop.add_argument(
         "--risk-aversion", type=float, default=0.0,
         help="with --scenarios: weight (0-1) on the worst fifth of scenarios (default 0)",
+    )
+    p_develop.add_argument(
+        "--announced", action="store_true",
+        help="start from Air India's announced network on --date (data/announced_schedule.csv) "
+        "rather than the model's re-plan of markets.csv",
+    )
+    p_develop.add_argument(
+        "--known-on", type=_parse_date, default=None, metavar="YYYY-MM-DD",
+        help="with the announced network, count only announcements made by this date, and "
+        "set the plan against what the airline announced after it",
     )
     add_model(p_develop)
     p_develop.set_defaults(func=cmd_develop)

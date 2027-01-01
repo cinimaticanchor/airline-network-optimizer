@@ -1,6 +1,7 @@
 # The DGCA city name each airport's traffic is reported under, to join
 # data/validation/dgca_city_pairs.csv to airports.csv. Heathrow and Gatwick both
-# report as LONDON, so their traffic is one London market.
+# report as LONDON, so their traffic is one London market. DGCA spells Johannesburg
+# JOHANNESBERG.
 iata,dgca_city
 AMD,"AHMEDABAD"
 AMS,"AMSTERDAM"
@@ -85,3 +86,11 @@ VTZ,"VISAKHAPATNAM"
 YVR,"VANCOUVER"
 YYZ,"TORONTO"
 ZRH,"ZURICH"
+DPS,"DENPASAR"
+HAN,"HANOI"
+HKT,"PHUKET"
+JNB,"JOHANNESBERG"
+KIX,"OSAKA"
+MAN,"MANCHESTER"
+MNL,"MANILA"
+SGN,"HO CHI MINH CITY"

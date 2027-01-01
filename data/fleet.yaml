@@ -18,6 +18,15 @@
 # `anos.scenarios`. Re-pull Air India's own monthly fleet PDF before trusting any
 # absolute number here.
 #
+# 2027-01 UPDATE, from Air India's December 2026 announcements and the trade press on
+# them: the first two A350-1000s arrived in December 2026 (the first on 9 December);
+# eight more A350-1000s and five B787-9s are due in 2027 -- "12 additional widebody
+# aircraft expected in 2027" in the airline's words, 13 by type -- and no direct-order
+# A350-900 or B777-9 is among them; ten B787-9s were in service in December 2026 with
+# sixteen more on order; the B787-8 retrofit finishes by mid-2027. The widebody
+# orders below are re-timed to match (FlightGlobal, 2026-12; AeroTime, 2026-12;
+# One Mile at a Time, 2026-12-24). Counts beyond 2027 are unchanged.
+#
 # as_of anchors every fleet-timeline computation in the model.
 
 as_of: 2026-07-01
@@ -64,27 +73,59 @@ orders:
 
   - type: A350-900
     count: 19
-    start: 2026-07-01
-    end: 2027-12-31
-    confidence: 0.85
+    start: 2028-01-01
+    end: 2029-12-31
+    confidence: 0.75
+    note: Direct-order A350-900s. None is among the widebodies announced for 2027;
+      FlightGlobal (2026-12) counts 20 on firm order beside the six ex-Aeroflot
+      aircraft in service. Timing beyond 2027 is an assumption.
 
   - type: A350-1000
-    count: 25
-    start: 2026-10-01
+    count: 2
+    start: 2026-12-01
+    end: 2026-12-31
+    confidence: 1.00
+    note: Delivered December 2026 (the first on 9 December); 358 seats (44 business,
+      32 premium economy, 282 economy)
+
+  - type: A350-1000
+    count: 8
+    start: 2027-02-01
+    end: 2027-12-31
+    confidence: 0.80
+    note: Announced for 2027, the next one in February
+
+  - type: A350-1000
+    count: 15
+    start: 2028-01-01
     end: 2030-06-30
-    confidence: 0.70
-    note: Deliveries from FY2026-27; ultra-long-haul flagship
+    confidence: 0.65
+    note: The rest of the 25 on order; timing is an assumption
 
   - type: B787-9
-    count: 20
+    count: 4
     start: 2026-07-01
-    end: 2029-12-31
+    end: 2026-12-31
+    confidence: 1.00
+    note: Delivered in the second half of 2026 -- ten in service by December
+
+  - type: B787-9
+    count: 5
+    start: 2027-01-01
+    end: 2027-12-31
     confidence: 0.80
-    note: New-build deliveries running at roughly one widebody every six weeks
+    note: Announced for 2027
+
+  - type: B787-9
+    count: 11
+    start: 2028-01-01
+    end: 2029-12-31
+    confidence: 0.75
+    note: The rest of the sixteen on order in December 2026; timing is an assumption
 
   - type: B777-9
     count: 10
-    start: 2027-06-01
+    start: 2028-01-01
     end: 2030-12-31
     confidence: 0.45
     note: Gated on Boeing 777X certification, which has slipped repeatedly
@@ -117,8 +158,8 @@ orders:
 
   - type: A350-900
     count: 12
-    start: 2028-01-01
-    end: 2029-12-31
+    start: 2030-01-01
+    end: 2031-12-31
     confidence: 0.80
     note: Jan-2026 exercised purchase options, a second tranche on top of the
       original 19-aircraft order above; assumed to start after that tranche's own

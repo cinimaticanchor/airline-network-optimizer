@@ -11,6 +11,8 @@ from anos.config import load_params
 from anos.data.loaders import load_airports, load_markets
 from anos.models import great_circle_km
 from anos.planning.route_development import (
+    BLOCK_OVERHEAD_H,
+    BLOCK_SPEED_KMH,
     MIN_SECTOR_KM,
     candidate_markets,
     develop_routes,
@@ -87,9 +89,16 @@ def test_candidates_are_new_routes_from_india(candidates):
         assert c.base_daily_demand >= 80.0
 
 
-def test_candidates_are_the_busiest_first(candidates):
-    demand = [c.base_daily_demand for c in candidates]
-    assert demand == sorted(demand, reverse=True)
+def test_candidates_earn_most_for_an_hour_of_aircraft_time_first(candidates):
+    """Aircraft time is what the plan runs out of, so the candidates kept are those
+    whose demand times fare, over a round trip's block time, is largest."""
+    def per_hour(c):
+        o, d = PORTS[c.origin], PORTS[c.destination]
+        km = great_circle_km(o.lat, o.lon, d.lat, d.lon)
+        return c.base_daily_demand * c.avg_fare_usd / (BLOCK_OVERHEAD_H + km / BLOCK_SPEED_KMH)
+
+    rates = [per_hour(c) for c in candidates]
+    assert rates == sorted(rates, reverse=True)
 
 
 def test_every_candidate_can_be_costed_and_priced(candidates):

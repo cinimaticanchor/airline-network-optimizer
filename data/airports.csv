@@ -20,6 +20,11 @@
 # OurAirports (public domain, ourairports.com, retrieved 2026-12), widebody_capable
 # where the longest runway is at least 2,900 m (Leh excepted, at 3,256 m elevation),
 # none slot-coordinated, curfews not modelled.
+#
+# The airports from MAN on were added for the destinations in Air India's 2026
+# announcements (data/announced_schedule.csv), from OurAirports on the same terms
+# (retrieved 2027-01); all are widebody-capable. Several are coordinated airports in
+# reality; as elsewhere abroad, their caps here are ceilings that do not bind.
 iata,name,city,country,lat,lon,widebody_capable,slot_constrained,daily_slot_cap,curfew,timezone_offset_h
 DEL,Indira Gandhi Intl,Delhi,IN,28.5562,77.1000,yes,yes,167,no,5.5
 BOM,Chhatrapati Shivaji Maharaj Intl,Mumbai,IN,19.0887,72.8679,yes,yes,94,no,5.5
@@ -104,3 +109,11 @@ TIR,Tirupati,Tirupati,IN,13.6320,79.5399,yes,no,40,no,5.5
 IXA,Maharaja Bir Bikram,Agartala,IN,23.8870,91.2404,no,no,40,no,5.5
 GOI,Dabolim,Goa,IN,15.3801,73.8333,yes,no,40,no,5.5
 GAY,Gaya,Gaya,IN,24.7443,84.9512,no,no,40,no,5.5
+MAN,Manchester,Manchester,GB,53.3494,-2.2795,yes,no,24,no,1.0
+JNB,O.R. Tambo Intl,Johannesburg,ZA,-26.1401,28.2468,yes,no,24,no,2.0
+MNL,Ninoy Aquino Intl,Manila,PH,14.5086,121.0200,yes,no,24,no,8.0
+HKT,Phuket Intl,Phuket,TH,8.1133,98.3174,yes,no,24,no,7.0
+DPS,I Gusti Ngurah Rai Intl,Denpasar,ID,-8.7484,115.1671,yes,no,24,no,8.0
+HAN,Noi Bai Intl,Hanoi,VN,21.2212,105.8070,yes,no,24,no,7.0
+SGN,Tan Son Nhat Intl,Ho Chi Minh City,VN,10.8188,106.6520,yes,no,24,no,7.0
+KIX,Kansai Intl,Osaka,JP,34.4273,135.2440,yes,no,24,no,9.0

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -166,6 +167,8 @@ def solve_network(
     fixed_weekly_trips: dict[tuple[str, str], int] | None = None,
     start_weekly_trips: dict[tuple[str, str], int] | None = None,
     forecast_sd: dict[str, float] | None = None,
+    frequency_ceilings: dict[str, float] | None = None,
+    slot_caps: dict[str, float] | None = None,
 ) -> NetworkPlan:
     """Solve the fleet-assignment problem for one representative day.
 
@@ -279,6 +282,11 @@ def solve_network(
         start_weekly_trips: a schedule for the fleet decision to start from; the
             plan returned is never worse than it. A large programme on a busy machine
             may otherwise run out of time before it finds anything as good.
+        frequency_ceilings: market -> most round trips a day, below `max_daily_freq`.
+            With `min_daily_freq` at the same figure it pins a route to a published
+            schedule. Needs the fleet decision (`weekly_frequencies` or the like).
+        slot_caps: airport -> daily departures, replacing `daily_slot_cap` from
+            airports.csv -- for a network larger than the one the caps were set for.
 
     Raises:
         InfeasibleNetworkError: if no feasible network exists. When service floors
@@ -321,6 +329,11 @@ def solve_network(
 
     types = load_aircraft_types()
     ports = load_airports()
+    if slot_caps:
+        ports = {
+            code: replace(a, daily_slot_cap=slot_caps[code]) if code in slot_caps else a
+            for code, a in ports.items()
+        }
     degraded_fuel_burn: dict[str, float] | None = None
     if enable_engine_degradation:
         from anos.costs.engine_degradation import degraded_fuel_burn_by_type
@@ -868,6 +881,7 @@ def solve_network(
             scenarios=demand_scenarios,
             risk_aversion=risk_aversion,
             forecast_sd=forecast_sd,
+            ceilings=frequency_ceilings,
         )
         if fixed_weekly_trips is not None:
             # Judging a schedule, not choosing one: floors are reported, not enforced.

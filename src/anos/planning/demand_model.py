@@ -6,9 +6,9 @@ estimates. This model starts from what was actually flown instead.
 
 **Market size.** DGCA publishes passengers flown on every scheduled city pair, all
 airlines, domestic and international (`data/validation/dgca_city_pairs.csv`). Where
-anyone flies the pair, its size is the average of the years in that file. Where no
-one does, a gravity model fitted to the hundreds of pairs that are flown supplies
-it:
+anyone flies the pair steadily, its size is the average of the years in that file.
+Where no one does, a gravity model fitted to the hundreds of pairs that are flown
+supplies it:
 
     E[passengers] = exp(constant + effect(city a) + effect(city b)
                         + b * log distance + c * international)
@@ -27,6 +27,13 @@ how big the market is and how far. For long-haul markets the "share" exceeds one
 and that is information, not an error: DGCA counts only nonstop passengers, while
 the airline's demand includes everyone travelling between the two cities, most of
 whom today connect through a Gulf or European hub.
+
+A pair flown only one of the years, or far less in one than the other, is a service
+that started, stopped or shrank, and its traffic measures that service rather than
+the market: Mumbai-Melbourne carried 90 a day each way in 2024 and 24 in 2025, and
+averaging the two made it look smaller than Mumbai-Sydney, which nobody flies. Such
+a pair's size is the larger of its best year and the gravity estimate, and neither
+model is fitted to it.
 
 A new route's demand is size times share, and its uncertainty is the share model's
 (parameter uncertainty plus residual scatter), plus the size model's error where the
@@ -58,6 +65,14 @@ MIN_SCHEDULED = 30.0
 SIZE_LAMBDAS = (0.1, 1.0, 10.0)  # times mean daily traffic
 FOLDS = 10
 Z80 = 1.2816  # half-width of a central 80% interval, in standard deviations
+# A pair is flown steadily when its smaller year carries at least this share of its
+# larger one, and it was flown in every year of the file.
+STEADY = 0.5
+# An airport none of the airline's markets reaches takes the region of another
+# airport in its country, else of the nearest one that has a region -- except where
+# the nearest is the wrong kind of market. Johannesburg's nearest is in the Gulf; in
+# distance from India and in the traffic it carries, long-haul Europe is the analogue.
+REGION_BY_COUNTRY = {"ZA": "longhaul_europe"}
 
 
 def _distance(a: Airport, b: Airport) -> float:
@@ -74,17 +89,60 @@ def load_dgca_cities() -> dict[str, str]:
         return {row["iata"]: row["dgca_city"] for row in rows}
 
 
-def load_city_pair_traffic() -> dict[frozenset[str], float]:
-    """DGCA city pair -> passengers each way a day, averaged over the years the pair
-    was flown."""
-    by_pair: dict[frozenset[str], list[float]] = defaultdict(list)
+def load_city_pair_years() -> tuple[dict[frozenset[str], dict[str, float]], list[str]]:
+    """DGCA city pair -> {year: passengers each way a day}, and the years in the file."""
+    by_pair: dict[frozenset[str], dict[str, float]] = defaultdict(dict)
+    years: set[str] = set()
     with open(VALIDATION_DIR / "dgca_city_pairs.csv", encoding="utf-8", newline="") as fh:
         rows = csv.DictReader(line for line in fh if not line.startswith("#"))
         for row in rows:
+            years.add(row["year"])
             passengers = float(row["passengers"])
             if passengers > 0:
-                by_pair[frozenset((row["city_a"], row["city_b"]))].append(passengers / 2.0 / 365.0)
-    return {pair: sum(v) / len(v) for pair, v in by_pair.items()}
+                by_pair[frozenset((row["city_a"], row["city_b"]))][row["year"]] = passengers / 2.0 / 365.0
+    return dict(by_pair), sorted(years)
+
+
+def load_city_pair_traffic() -> dict[frozenset[str], float]:
+    """DGCA city pair -> passengers each way a day, averaged over the years the pair
+    was flown."""
+    by_pair, _ = load_city_pair_years()
+    return {pair: sum(v.values()) / len(v) for pair, v in by_pair.items()}
+
+
+def unsteady_pairs() -> dict[frozenset[str], float]:
+    """Pairs not flown steadily (see `STEADY`) -> passengers each way a day in their
+    best year."""
+    by_pair, years = load_city_pair_years()
+    out = {}
+    for pair, v in by_pair.items():
+        if len(v) < len(years) or min(v.values()) < STEADY * max(v.values()):
+            out[pair] = max(v.values())
+    return out
+
+
+def foreign_regions(markets: list[Market], airports: dict[str, Airport]) -> dict[str, str]:
+    """Every foreign airport -> the kind of market it makes with India, as markets.csv
+    names them: from the airline's markets where one reaches it, else as
+    `REGION_BY_COUNTRY` describes."""
+    region: dict[str, str] = {}
+    for m in markets:
+        for code in (m.origin, m.destination):
+            if not airports[code].is_domestic:
+                region.setdefault(code, m.region)
+    known = dict(region)
+    for code, a in sorted(airports.items()):
+        if a.is_domestic or code in region:
+            continue
+        same_country = sorted(c for c in known if airports[c].country == a.country)
+        if a.country in REGION_BY_COUNTRY:
+            region[code] = REGION_BY_COUNTRY[a.country]
+        elif same_country:
+            region[code] = known[same_country[0]]
+        elif known:
+            nearest = min(known, key=lambda c: _distance(a, airports[c]))
+            region[code] = known[nearest]
+    return region
 
 
 def region_of(o: Airport, d: Airport, foreign_region: dict[str, str]) -> str:
@@ -274,6 +332,7 @@ class TrafficModel:
     foreign_region: dict[str, str]
     fares: object  # a GravityModel, for its fare equation
     share_rows: dict[frozenset[str], tuple] = field(default_factory=dict, repr=False)
+    unsteady: dict[frozenset[str], float] = field(default_factory=dict)  # pair -> best year
 
     # -- the GravityModel interface ------------------------------------------------------------
     @property
@@ -296,14 +355,24 @@ class TrafficModel:
         return self.fares.fare(distance_km, international)
 
     def market_size(self, origin: str, destination: str) -> tuple[float, bool]:
-        """`(passengers each way a day, whether DGCA observed it)`."""
+        """`(passengers each way a day, whether DGCA observed it)`. A pair not flown
+        steadily is the larger of its best year and the gravity estimate."""
         a, b = self.cities.get(origin), self.cities.get(destination)
-        if a and b and frozenset((a, b)) in self.traffic:
-            return self.traffic[frozenset((a, b))], True
+        pair = frozenset((a, b)) if a and b else None
+        if pair in self.traffic and pair not in self.unsteady:
+            return self.traffic[pair], True
         o, d = self.airports[origin], self.airports[destination]
         size = self.size.predict(a or origin, b or destination, _distance(o, d),
                                  not (o.is_domestic and d.is_domestic))
+        if pair in self.unsteady and self.unsteady[pair] >= size:
+            return self.unsteady[pair], True
         return size, False
+
+    @property
+    def fitting_traffic(self) -> dict[frozenset[str], float]:
+        """The traffic both halves are fitted to: each pair's average, or its best year
+        where it was not flown steadily."""
+        return {**self.traffic, **self.unsteady}
 
     def _share_row(self, origin: str, destination: str) -> tuple[np.ndarray, float, bool]:
         o, d = self.airports[origin], self.airports[destination]
@@ -374,27 +443,25 @@ def _share_observations(
 
 
 def fit_traffic_model(markets: list[Market], airports: dict[str, Airport], fares) -> TrafficModel:
-    """Fit both halves: size on DGCA's flown pairs, share on the airline's markets."""
+    """Fit both halves: size on DGCA's steadily flown pairs, share on the airline's
+    markets."""
     cities = load_dgca_cities()
     traffic = load_city_pair_traffic()
-    foreign_region: dict[str, str] = {}
-    for m in markets:
-        for code in (m.origin, m.destination):
-            if not airports[code].is_domestic:
-                foreign_region.setdefault(code, m.region)
+    unsteady = unsteady_pairs()
+    foreign_region = foreign_regions(markets, airports)
     # Where a city has several airports, the first in the file stands for its location.
     city_location: dict[str, Airport] = {}
     for code, city in cities.items():
         if code in airports:
             city_location.setdefault(city, airports[code])
-    size = fit_size_model(traffic, city_location)
-    keys, rows, y = _share_observations(markets, airports, traffic, cities, foreign_region)
+    size = fit_size_model({p: v for p, v in traffic.items() if p not in unsteady}, city_location)
+    keys, rows, y = _share_observations(markets, airports, {**traffic, **unsteady}, cities, foreign_region)
     regions = sorted({r for r, _, _, _ in rows})
     share = _fit_share(rows, y, regions)
     return TrafficModel(
         share=share, size=size, traffic=traffic, cities=cities, airports=airports,
         foreign_region=foreign_region, fares=fares,
-        share_rows=dict(zip(keys, rows, strict=True)),
+        share_rows=dict(zip(keys, rows, strict=True)), unsteady=unsteady,
     )
 
 
@@ -420,9 +487,9 @@ def compare_with_gravity(markets: list[Market], airports: dict[str, Airport]) ->
     from anos.planning.route_development import fit_gravity
 
     cities = load_dgca_cities()
-    traffic = load_city_pair_traffic()
     gravity = fit_gravity(markets, airports)
     model = fit_traffic_model(markets, airports, gravity)
+    traffic = model.fitting_traffic
     keys, rows, y = _share_observations(markets, airports, traffic, cities, model.foreign_region)
     observed = {pair for pair in keys}
     # Only markets whose city pair DGCA observed, so both models face the same ones.
