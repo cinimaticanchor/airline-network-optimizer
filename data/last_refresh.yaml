@@ -7,7 +7,37 @@
 # summary: one-paragraph human-readable summary of what that run found and changed
 # sources_checked: list of {source, checked_on} the last run actually queried
 # data_changes: list of {file, change, reason, source} applied in the last run
-last_run: null
-summary: null
-sources_checked: []
+last_run: 2027-01-01
+summary: >
+  First run of this job. Checked for Air India order/delivery news since
+  fleet.yaml's last research pass (2026-08) and found nothing new -- the only
+  post-Aug-2026 fleet event was the first A350-1000 delivery (Dec 2026), which
+  falls inside the already-modeled 2026-10..2030-06 delivery window, so no
+  edit was needed. Checked for a new Boeing CMO / Airbus GMF edition since
+  demand_growth.yaml's 2026-08 research pass; Boeing's latest is still the
+  2026 edition already reflected there, so no edit. Investigated a ~17% ATF
+  price cut effective 2026-12-01 (to ~Rs 115,008.77/kL) for cost_params.yaml's
+  fuel.price_usd_per_kg, converted it to ~1.55 USD/kg, and applied it -- but
+  reverted after it broke 4 fleet-expansion tests (pytest caught the
+  regression before commit); left fuel.price_usd_per_kg at its existing 0.86
+  for this cycle, flagging the test failures and the price move for a human
+  to reconcile next cycle. Also saw unconfirmed, non-primary-source reports of
+  Air India potentially gaining slots from IndiGo's DGCA-ordered winter
+  schedule cut, and a draft MoCA proposal to set aside airport slots for new
+  entrants -- both too speculative/imprecise to act on; noted for next cycle.
+  Jan/Feb/Mar 2027 were all due for finalization (first run, so the ledger
+  started empty) -- generated and recorded all three.
+sources_checked:
+  - source: "Web search: Air India aircraft orders/deliveries, Boeing/Airbus/DGCA announcements (Aviation Week, FlightGlobal, Skift, air-journal.fr, Business Standard)"
+    checked_on: 2027-01-01
+  - source: "Web search: India ATF price, Dec-2026 OMC revision (Outlook Money, Angel One, PSU Watch, Siasat)"
+    checked_on: 2027-01-01
+  - source: "Web search: USD/INR exchange rate, Dec 2026 (FXStreet, poundsterlinglive)"
+    checked_on: 2027-01-01
+  - source: "Web search: ATF density spec, IS 1571 (Bharat Petroleum, CPCL data sheets)"
+    checked_on: 2027-01-01
+  - source: "Web search: DGCA/MoCA slot allocation news, Delhi/Mumbai (Reuters via Zawya/Khaleej Times, bizzbuzz, Business Standard)"
+    checked_on: 2027-01-01
+  - source: "Web search: Boeing Commercial Market Outlook / Airbus Global Market Forecast, latest edition (boeing.com, gulftoday.ae)"
+    checked_on: 2027-01-01
 data_changes: []
